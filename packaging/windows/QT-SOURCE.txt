@@ -1,0 +1,46 @@
+Kestrel 0.1.1 uses Qt 6.8.3 under the GNU LGPL version 3.
+The LGPL v3 and GNU GPL v3 texts are in licenses/Qt-6.8.3/qtbase/LICENSES/.
+Qt libraries and plugins are dynamically loaded and distributed unmodified.
+
+Corresponding Qt source / Qt 对应源码
+
+Download the applicable archives from the same page as the Windows installer:
+https://github.com/biaoxing-github/Kestrel/releases/tag/v0.1.1
+
+* qtbase-everywhere-src-6.8.3.tar.xz
+  c07c2d5a527a644d36e7853d55132ae38921682f
+  Qt Core, GUI, Widgets and Network; Windows, image and style plugins.
+* qt5compat-everywhere-src-6.8.3.tar.xz
+  00aa5892e6342469717435839ef17584c27e6618
+  Qt Core5Compat.
+* qtsvg-everywhere-src-6.8.3.tar.xz
+  c75099a75e81df35e7347a65e301bbf1011831a5
+  Qt SVG and its icon and image plugins.
+
+Build and replace Qt / 构建并替换 Qt
+
+Use an x64 Visual Studio 2022 developer prompt with CMake, Ninja, and Python.
+Extract the three archives, build shared release Qt from qtbase, then build
+qt5compat and qtsvg against the same installed Qt prefix. The Qt source archives
+include the build scripts. In an empty build directory, run (substitute paths):
+
+    C:\src\qtbase-everywhere-src-6.8.3\configure.bat -opensource -confirm-license -release -shared -nomake examples -nomake tests -prefix C:\Qt\local-6.8.3
+    cmake --build . --parallel
+    cmake --install .
+
+For each of qt5compat and qtsvg, in a new build directory, run:
+
+    C:\Qt\local-6.8.3\bin\qt-configure-module.bat C:\src\<module>-everywhere-src-6.8.3
+    cmake --build . --parallel
+    cmake --install .
+
+Qt build reference: https://doc.qt.io/qt-6/windows-building.html
+
+Close Kestrel, then copy its installed program directory to a user-writable
+location. Replace the Qt6*.dll files beside kestrel.exe and the corresponding
+plugins in platforms, styles, imageformats, and iconengines with the matching
+files from the Qt build. Keep the plugin subdirectories and qt.conf. Use Qt
+6.8.3 with compatible x64 MSVC ABI, matching features and shared release builds;
+replace the DLLs and plugins as a set. Launch kestrel.exe from the copy.
+You may modify the Qt libraries and reverse engineer the combined work for
+debugging those modifications as permitted by the LGPL.

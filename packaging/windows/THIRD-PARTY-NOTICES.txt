@@ -1,0 +1,29 @@
+Kestrel 0.1.1 · 第三方许可 / Third-party notices
+
+本程序动态链接 Qt 6.8.3（GNU LGPL v3）。安装目录中的 QT-SOURCE.txt
+列出了对应源码、许可正文、构建和替换 Qt 库的方法。
+Qt Windows EntryPoint 采用 BSD-3-Clause。Qt 与其内含组件的许可原文
+在仓库的 third_party/licenses/Qt-6.8.3，安装后在 licenses/Qt-6.8.3。
+This software is based in part on the work of the Independent JPEG Group.
+Portions of this software are copyright © 2025 The FreeType Project
+(www.freetype.org). All rights reserved.
+
+源码中的 Scintilla 5.6.9、Lexilla 5.5.5 使用各自的 Scintilla License。
+Scintilla Qt 适配层的 PlatQt.cpp 包含 Kestrel 的短文本绘制缓存修改。
+QWindowKit 1.5.0（35e88f3）使用 Apache-2.0。
+alacritty_terminal 0.26.0（Apache-2.0）包含 Kestrel 的 Windows ConPTY
+进程组补丁；notify 9.0.0（CC0-1.0）包含 Windows 文件重命名事件配对补丁。
+上述组件的许可原件随源码和安装包提供。
+
+Rust 编译器运行库及所用 crate 的原始许可见 licenses/ 下各组件版本目录；
+源码依赖版本见 core/Cargo.lock。程序包含 MPL-2.0 许可的 nucleo-matcher 0.3.1，
+未修改该库。其源码可从同一发布页下载 nucleo-matcher-0.3.1.crate（tar.gz 格式）：
+https://github.com/biaoxing-github/Kestrel/releases/tag/v0.1.1
+
+JetBrains Mono 2.304 和 IBM Plex Sans 1.3.6 使用 SIL Open Font License 1.1。
+Lucide 图标使用 ISC License，源自 Feather 的图标部分使用 MIT License。
+字体、图标的版权及许可原件在源码资源目录，安装后见 licenses/。
+
+安装程序使用 Inno Setup 6.7.4（Jordan Russell、Martijn Laan）。
+应用本地 Visual C++ 14.44 运行库属 Microsoft，再分发条款见：
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files

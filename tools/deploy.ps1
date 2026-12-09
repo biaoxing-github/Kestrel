@@ -54,18 +54,12 @@ while ($pending.Count) {
     }
 }
 
-# 安装包从 README 提取两份通知，许可原文直接使用仓库中的副本。
+# 两份安装包通知独立于 README，许可原文仍使用仓库中的副本。
+$notices = Join-Path $root 'packaging\windows'
+foreach ($name in 'THIRD-PARTY-NOTICES.txt', 'QT-SOURCE.txt') {
+    Copy-Item -LiteralPath (Join-Path $notices $name) -Destination (Join-Path $app $name)
+}
 $licenses = Join-Path $root 'third_party\licenses'
-$readme = Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw -Encoding utf8
-$notices = @{
-    '第三方许可' = 'THIRD-PARTY-NOTICES.txt'
-    'Qt 对应源码' = 'QT-SOURCE.txt'
-}
-foreach ($heading in $notices.Keys) {
-    $section = [regex]::Match($readme, "(?ms)^## $heading\r?\n(.+?)(?=^## |\z)")
-    if (-not $section.Success) { throw "README 缺少 $heading" }
-    $section.Groups[1].Value.Trim() | Set-Content -LiteralPath (Join-Path $app $notices[$heading]) -Encoding utf8
-}
 $destLicenses = New-Item -ItemType Directory -Path (Join-Path $app 'licenses')
 Get-ChildItem -LiteralPath $licenses | Copy-Item -Destination $destLicenses.FullName -Recurse
 $originals = @{
