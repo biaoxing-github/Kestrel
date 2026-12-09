@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Kestrel</title>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#132b30"/>
+  <path d="M64 57h31v142H64z" fill="#eefaf5"/>
+  <path d="M105 122l55-65h41l-64 74 65 68h-43l-54-59z" fill="#60dbba"/>
+</svg>

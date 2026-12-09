@@ -1,0 +1,40 @@
+[package]
+name = "kestrel_core"
+version = "0.1.1"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+alacritty_terminal = "=0.26.0"  # API 不保证稳定，锁精确版本
+anyhow = "1.0.105"
+chardetng = "1.0.0"
+cxx = "=1.0.205"  # 必须与 Corrosion 使用的 cxxbridge 版本完全一致
+encoding_rs = "0.8.44"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+getrandom = { version = "=0.4.3", default-features = false }
+grep = "0.4.1"
+ignore = "0.4.35"
+imara-diff = { version = "=0.2.0", default-features = false }
+jsonc-parser = { version = "=0.33.1", default-features = false }
+log = "0.4.35"
+nucleo-matcher = { version = "=0.3.1", default-features = false, features = ["unicode-casefold", "unicode-normalization"] }
+notify = "=9.0.0"
+percent-encoding = "=2.3.2"
+quick-xml = { version = "=0.42.0", default-features = false }
+lsp-types = "0.97.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+simplelog = "0.12.2"
+sha2 = { version = "=0.11.3", default-features = false }
+tar = { version = "=0.4.46", default-features = false }
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls-no-default"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+xxhash-rust = { version = "=0.8.21", features = ["xxh3"] } # jdtls数据目录的固定摘要，复用已锁定的间接依赖
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+
+[patch.crates-io]
+alacritty_terminal = { path = "../third_party/alacritty_terminal" }
+notify = { path = "../third_party/notify" }

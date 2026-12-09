@@ -1,0 +1,1450 @@
+/* 应用样式表模板。运行时将占位令牌替换为当前主题颜色与 4px 间距/圆角比例尺（ThemeApplier::buildStyleSheet）。
+   颜色分层：基础层（bg/fg/border/status/syn/term）+ 语义派生层（border-default/focused、ghost-hover/active、
+   fg-placeholder、icon-secondary、tab-active/inactive-bg、scrollbar-thumb、status-*-bg、bg-selection-inactive、bg-active-file）。
+   注意：注释中不要写带 @ 符号的词，避免被未替换令牌检查误判。 */
+
+#MainWindow, #EditorArea, #WelcomePage, #WelcomeScroll, #WelcomeScrollContent {
+    background: @bg-canvas@;
+}
+
+/* ==================== 1. 顶部 38px 标题栏 ==================== */
+
+#TitleBar {
+    background: @bg-chrome@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#BrandMark {
+    background: @accent-bg@;
+    border-radius: @radius-xs@;
+}
+
+#WorkspaceButton {
+    background: transparent;
+    border: none;
+    border-radius: @radius-sm@;
+    padding: 0;
+}
+
+#WorkspaceButton:hover {
+    background: @ghost-hover@;
+}
+
+#WorkspaceButton:pressed {
+    background: @ghost-active@;
+}
+
+#WorkspaceName {
+    color: @fg-primary@;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+#CommandTrigger {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+}
+
+#CommandTrigger:hover {
+    border-color: @border-strong@;
+    background: @bg-canvas@;
+}
+
+#CommandTrigger:pressed {
+    background: @ghost-hover@;
+}
+
+#CommandTriggerText {
+    color: @fg-placeholder@;
+    font-size: 12px;
+}
+
+#CommandTrigger:hover #CommandTriggerText {
+    color: @fg-secondary@;
+}
+
+#KbdChip, #ThemeCycleChip {
+    background: @bg-subtle@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-family: "NSimSun";
+    font-size: 10.5px;
+    padding: 0 @space-1@;
+}
+
+#ThemeCycleChip:hover {
+    border-color: @border-strong@;
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+/* 主题选择胶囊：色点 + 主题名 + 下拉箭头 */
+#ThemeTrigger {
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    background: @bg-canvas@;
+    padding: 0;
+}
+
+#ThemeTrigger:hover, #ThemeTrigger:pressed, #ThemeTrigger[open="true"] {
+    border-color: @border-strong@;
+    background: @ghost-hover@;
+}
+
+#ThemeTriggerLabel {
+    color: @fg-secondary@;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+#ThemeTrigger:hover #ThemeTriggerLabel,
+#ThemeTrigger[open="true"] #ThemeTriggerLabel {
+    color: @fg-primary@;
+}
+
+#TitleIconButton, #WinButton, #WinClose {
+    border: none;
+    border-radius: @radius-sm@;
+    background: transparent;
+    padding: 0;
+}
+
+#TitleIconButton:hover, #WinButton:hover {
+    background: @ghost-hover@;
+}
+
+#TitleIconButton:checked, #TitleIconButton:pressed {
+    background: @ghost-active@;
+}
+
+#WinSeparator {
+    background: @border-subtle@;
+}
+
+#WinButton, #WinClose {
+    border-radius: @radius-xs@;
+}
+
+#WinClose:hover {
+    background: #dc2626;
+}
+
+/* ==================== 2. 左侧边栏（文件树 / 搜索） ==================== */
+
+#Sidebar {
+    background: @bg-chrome@;
+}
+
+#SegmentedTabs {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+}
+
+#SegTab {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 0 @space-1@;
+}
+
+#SegTab:hover {
+    color: @fg-primary@;
+}
+
+#SegTab:checked {
+    background: @ghost-active@;
+    color: @fg-primary@;
+}
+
+#SectionHeading {
+    color: @fg-muted@;
+    font-size: 11px;
+    font-weight: 600;
+    padding: @space-2@ @space-3@ @space-1@ @space-3@;
+}
+
+#SectionHeadingCompact {
+    color: @fg-muted@;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 @space-1@ 0 0;
+}
+
+#FileTree, #SearchTree {
+    background: @bg-chrome@;
+    border: none;
+    color: @fg-secondary@;
+    font-size: 12.5px;
+    outline: none;
+    padding: @space-1@ 0 @space-3@ 0;
+    show-decoration-selected: 0;
+}
+
+#FileTree::item, #FileTree::item:selected, #FileTree::item:hover,
+#FileTree::branch, #FileTree::branch:selected, #FileTree::branch:hover,
+#SearchTree::item, #SearchTree::item:selected, #SearchTree::item:hover,
+#SearchTree::branch, #SearchTree::branch:selected, #SearchTree::branch:hover {
+    border: none;
+    background: transparent;
+    outline: none;
+}
+
+#EmptyState {
+    background: @bg-chrome@;
+}
+
+#EmptyHint {
+    color: @fg-muted@;
+    font-size: 12px;
+}
+
+/* 搜索面板 */
+#SearchControls {
+    background: @bg-chrome@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#SearchInput {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-family: "NSimSun";
+    font-size: 12px;
+    padding: 0 @space-2@;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#FilterInput, #FindInput {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-size: 12px;
+    padding: 0 @space-2@;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#SearchInput:focus, #FilterInput:focus, #FindInput:focus {
+    border-color: @border-focused@;
+}
+
+#SearchInput:disabled, #FilterInput:disabled, #FindInput:disabled {
+    color: @fg-muted@;
+    background: @bg-subtle@;
+}
+
+#ToggleIconButton, #FindIconButton {
+    border: 1px solid transparent;
+    border-radius: @radius-xs@;
+    background: transparent;
+}
+
+#ToggleIconButton:hover, #FindIconButton:hover {
+    background: @ghost-hover@;
+}
+
+#ToggleIconButton:checked {
+    background: @ghost-active@;
+    border-color: @border-strong@;
+}
+
+#ToggleIconButton:disabled, #FindIconButton:disabled {
+    background: transparent;
+}
+
+#SearchSummary {
+    background: transparent;
+    border: none;
+    color: @fg-muted@;
+    font-size: 11px;
+    padding: @space-1@ 0 0 0;
+}
+
+/* Git 面板 */
+#GitPanel, #GitCommitBox {
+    background: @bg-chrome@;
+}
+
+#GitCommitBox {
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#GitCommitInput {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-size: 12px;
+    padding: @space-1@ @space-2@;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#GitCommitInput:focus {
+    border-color: @border-focused@;
+}
+
+#GitCommitInput:disabled {
+    color: @fg-muted@;
+    background: @bg-subtle@;
+}
+
+#GitBusyLabel {
+    color: @status-info@;
+    background: @status-info-bg@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-xs@;
+    font-size: 11px;
+    padding: 2px @space-2@;
+}
+
+#GitErrorLabel {
+    color: @status-error@;
+    background: @status-error-bg@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-xs@;
+    font-size: 11px;
+    padding: @space-1@ @space-2@;
+}
+
+#GitSectionCount {
+    background: @bg-subtle@;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-family: "NSimSun";
+    font-size: 10.5px;
+    padding: 0 @space-1@;
+}
+
+#GitStagedList, #GitChangesList {
+    background: @bg-chrome@;
+    border: none;
+    color: @fg-secondary@;
+    font-size: 12px;
+    outline: none;
+    padding: 2px 0 @space-1@ 0;
+}
+
+#GitStagedList::item, #GitStagedList::item:selected, #GitStagedList::item:hover,
+#GitChangesList::item, #GitChangesList::item:selected, #GitChangesList::item:hover {
+    border: none;
+    background: transparent;
+    outline: none;
+}
+
+#GitActionButton {
+    border: none;
+    border-radius: @radius-xs@;
+    background: transparent;
+    padding: 0;
+}
+
+#GitActionButton:hover {
+    background: @ghost-hover@;
+}
+
+#GitActionButton:pressed {
+    background: @ghost-active@;
+}
+
+#GitActionButton:disabled {
+    background: transparent;
+}
+
+/* 通用按钮（shadcn 主按钮 / 幽灵按钮） */
+#PrimaryButton, #GitCommitButton {
+    background: @accent-bg@;
+    color: @accent-fg@;
+    border: none;
+    border-radius: @radius-sm@;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 @space-3@;
+}
+
+#PrimaryButton:hover, #GitCommitButton:hover {
+    border: 1px solid @border-focused@;
+}
+
+#PrimaryButton:pressed, #GitCommitButton:pressed {
+    background: @fg-secondary@;
+}
+
+#PrimaryButton:disabled, #GitCommitButton:disabled {
+    background: @bg-subtle@;
+    color: @fg-muted@;
+}
+
+#GhostButton {
+    background: transparent;
+    color: @fg-secondary@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    font-size: 12px;
+    padding: 0 @space-3@;
+}
+
+#GhostButton:hover {
+    background: @ghost-hover@;
+    border-color: @border-strong@;
+    color: @fg-primary@;
+}
+
+#GhostButton:pressed {
+    background: @ghost-active@;
+}
+
+/* ==================== 3. 标签栏、面包屑、提示条与欢迎页 ==================== */
+
+#TabBarContainer {
+    background: @tab-inactive-bg@;
+}
+
+#TabStrip {
+    background: transparent;
+    border: none;
+}
+
+#TabStrip::tab {
+    background: @tab-inactive-bg@;
+    border-right: 1px solid @border-subtle@;
+    padding: 0 @space-2@ 0 @space-3@;
+    height: 36px;
+    font-size: 12.5px;
+}
+
+#TabStrip::tab:hover {
+    background: @ghost-hover@;
+}
+
+#TabStrip::tab:selected {
+    background: @tab-active-bg@;
+    font-weight: 500;
+}
+
+#Breadcrumb {
+    background: @bg-canvas@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#BreadcrumbSegment {
+    color: @fg-muted@;
+    font-size: 11.5px;
+}
+
+#BreadcrumbCurrent {
+    color: @fg-primary@;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+#NotificationBar {
+    background: @status-modified-bg@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#NotificationText {
+    color: @fg-primary@;
+    font-size: 12px;
+}
+
+/* 空编辑区欢迎页（参考 Lite XL：左 Logo + 右快捷键命令清单） */
+#WelcomeLogo {
+    background: @accent-bg@;
+    border-radius: @radius-lg@;
+}
+
+#WelcomeTitle {
+    color: @fg-primary@;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+#WelcomeSubtitle {
+    color: @fg-muted@;
+    font-size: 12px;
+}
+
+#WelcomeVersion {
+    background: @bg-subtle@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-xs@;
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 10.5px;
+    padding: 0 @space-2@;
+}
+
+#WelcomeDivider {
+    background: @border-subtle@;
+}
+
+#WelcomeSectionLabel {
+    color: @fg-muted@;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+#WelcomeCmdRow {
+    background: transparent;
+    border: none;
+    border-radius: @radius-sm@;
+    padding: 0;
+    text-align: left;
+}
+
+#WelcomeCmdRow:hover {
+    background: @ghost-hover@;
+}
+
+#WelcomeCmdRow:pressed {
+    background: @ghost-active@;
+}
+
+#WelcomeCmdLabel {
+    color: @fg-secondary@;
+    font-size: 12.5px;
+}
+
+#WelcomeCmdRow:hover #WelcomeCmdLabel {
+    color: @fg-primary@;
+}
+
+#WelcomeRecentRow {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: @radius-sm@;
+    padding: 0;
+    text-align: left;
+}
+
+#WelcomeRecentRow:hover {
+    background: @ghost-hover@;
+}
+
+#WelcomeRecentRow:pressed {
+    background: @ghost-active@;
+}
+
+#WelcomeRecentRow:focus {
+    border-color: @border-strong@;
+    background: @ghost-hover@;
+}
+
+#WelcomeRecentName {
+    color: @fg-secondary@;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+#WelcomeRecentRow:hover #WelcomeRecentName,
+#WelcomeRecentRow:focus #WelcomeRecentName {
+    color: @fg-primary@;
+}
+
+#WelcomeRecentPath {
+    color: @fg-muted@;
+    font-size: 11px;
+}
+
+#WelcomeRecentNewWindowBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: @radius-sm@;
+    padding: 0;
+}
+
+#WelcomeRecentNewWindowBtn:hover {
+    background: @ghost-hover@;
+}
+
+#WelcomeRecentNewWindowBtn:pressed {
+    background: @ghost-active@;
+}
+
+#WelcomeRecentNewWindowBtn:focus {
+    border-color: @border-strong@;
+    background: @ghost-hover@;
+}
+
+/* ==================== 4. 编辑区查找栏浮层 ==================== */
+
+#FindBar {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-md@;
+}
+
+#FindCount {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+/* 编辑区右下角 LSP 安装非模态提示卡片（4.17） */
+#LspInstallToast {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-md@;
+}
+
+#LspToastTitle {
+    color: @fg-primary@;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+#LspToastMetric {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+#LspToastBody {
+    color: @fg-secondary@;
+    font-size: 11.5px;
+}
+
+#LspToastProgress {
+    background: @bg-subtle@;
+    border: none;
+    border-radius: 2px;
+}
+
+#LspToastProgress::chunk {
+    background: @status-info@;
+    border-radius: 2px;
+}
+
+/* ==================== 5. 底部抽屉与状态栏 ==================== */
+
+#BottomDrawer {
+    background: @bg-chrome@;
+}
+
+#DrawerHeader {
+    background: @bg-chrome@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#DrawerTabPill {
+    background: @ghost-active@;
+    border-radius: @radius-xs@;
+}
+
+#DrawerTabBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-muted@;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 @space-2@;
+}
+
+#DrawerTabBtn:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#DrawerTabBtn:checked {
+    background: @ghost-active@;
+    color: @fg-primary@;
+}
+
+#TerminalTabsBar {
+    background: @bg-chrome@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#TerminalTabPill {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+}
+
+#TerminalTabPill:hover {
+    background: @ghost-hover@;
+}
+
+#TerminalTabPill[active="true"] {
+    background: @bg-active-file@;
+}
+
+#TerminalTabBtn {
+    background: transparent;
+    border: none;
+    color: @fg-secondary@;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 0 4px;
+    min-width: 0;
+}
+
+#TerminalTabBtn[active="true"] {
+    color: @fg-primary@;
+}
+
+#TerminalTabClose {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    padding: 0;
+}
+
+#TerminalTabClose:hover {
+    background: @ghost-hover@;
+}
+
+#TerminalStopBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @status-error@;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 @space-2@;
+    height: 22px;
+}
+
+#TerminalStopBtn:hover {
+    background: @status-error-bg@;
+}
+
+#ProblemsPanel, #ProblemsTree {
+    background: @bg-chrome@;
+    border: none;
+    outline: none;
+}
+
+#ProblemsTree::item, #ProblemsTree::item:selected, #ProblemsTree::item:hover {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+
+#ProblemsEmpty {
+    background: @bg-chrome@;
+    color: @fg-muted@;
+    font-size: 12px;
+}
+
+#DrawerStatusDot {
+    background: @status-added@;
+    border-radius: 3px;
+}
+
+#DrawerTabActive {
+    color: @fg-primary@;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+#DrawerTabMeta {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 10.5px;
+}
+
+#StatusBar {
+    background: @bg-chrome@;
+    border-top: 1px solid @border-subtle@;
+    color: @fg-secondary@;
+    font-size: 11px;
+}
+
+#StatusMessage, #StatusItem {
+    color: @fg-secondary@;
+    font-size: 11px;
+}
+
+#StatusMuted {
+    color: @fg-muted@;
+    font-size: 11px;
+}
+
+#StatusMono {
+    color: @fg-secondary@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+#StatusEol {
+    color: @fg-secondary@;
+    font-family: "NSimSun";
+    font-size: 11px;
+    border: none;
+    border-radius: @radius-xs@;
+    min-width: 0;
+    height: 20px;
+    padding: 0 2px;
+    background: transparent;
+}
+
+#StatusEol:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#StatusEol:pressed {
+    background: @ghost-active@;
+}
+
+#StatusReadOnly {
+    color: @status-modified@;
+    background: @status-modified-bg@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-xs@;
+    font-size: 10.5px;
+    padding: 0 @space-1@;
+}
+
+#StatusGitBranch {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-size: 11px;
+    font-weight: 500;
+    height: 20px;
+    padding: 0 @space-1@;
+}
+
+#StatusGitBranch:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#StatusGitBranch:pressed {
+    background: @ghost-active@;
+}
+
+#StatusGitAdded {
+    color: @status-added@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+#StatusGitDeleted {
+    color: @status-error@;
+    /* NSimSun 缺少 U+2212（−），改用覆盖该字形的主字体避免 DirectWrite 全系统字体回退扫描（见 9.8）。 */
+    font-family: "Microsoft YaHei UI";
+    font-size: 11px;
+}
+
+#StatusGitDash {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+#StatusProblemsBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-size: 11px;
+    height: 20px;
+    padding: 0 @space-1@;
+}
+
+#StatusProblemsBtn:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#StatusProblemsBtn:pressed {
+    background: @ghost-active@;
+}
+
+#StatusLspBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-size: 11px;
+    min-width: 0;
+    height: 20px;
+    padding: 0 @space-1@;
+}
+
+#StatusLspBtn:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#StatusLspBtn:pressed {
+    background: @ghost-active@;
+}
+
+#StatusTaskBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-secondary@;
+    font-size: 11px;
+    min-width: 0;
+    height: 20px;
+    padding: 0 @space-1@;
+}
+
+#StatusTaskBtn:hover {
+    background: @ghost-hover@;
+    color: @fg-primary@;
+}
+
+#StatusTaskBtn:pressed {
+    background: @ghost-active@;
+}
+
+/* ==================== 5.5 LSP 补全与悬停浮层 ==================== */
+
+#LspPopoverFrame {
+    background: transparent;
+    border: none;
+}
+
+#LspPopoverCard {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-md@;
+}
+
+#LspPopoverDivider {
+    background: @border-subtle@;
+}
+
+#CompletionList {
+    background: transparent;
+    border: none;
+    padding: @space-1@ 0;
+    outline: none;
+}
+
+#CompletionDoc, #HoverDoc {
+    background: transparent;
+    border: none;
+    color: @fg-primary@;
+}
+
+/* ==================== 6. 命令面板浮层（标题栏原位展开，560px） ==================== */
+
+#CommandDialog {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-lg@;
+}
+
+#PaletteInputWrap {
+    background: transparent;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#PaletteInput {
+    background: transparent;
+    border: none;
+    color: @fg-primary@;
+    font-size: 13px;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#PaletteList {
+    background: transparent;
+    border: none;
+    padding: @space-1@;
+    outline: none;
+}
+
+#PaletteDetail {
+    background: @bg-chrome@;
+    border-top: 1px solid @border-subtle@;
+    color: @fg-secondary@;
+    font-family: "NSimSun";
+    font-size: 11px;
+    padding: 6px 12px;
+}
+
+#PaletteFooter {
+    background: @bg-chrome@;
+    border-top: 1px solid @border-subtle@;
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+}
+
+#PaletteHint {
+    color: @fg-muted@;
+    font-size: 11px;
+}
+
+#PaletteHintMono {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 11px;
+}
+
+/* ==================== 7. shadcn 主题选择浮层 ==================== */
+
+#ThemeMenu {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+#ThemePopover {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-md@;
+}
+
+#ThemePopScroll, #ThemePopBody {
+    background: transparent;
+    border: none;
+}
+
+#ThemePopScroll QScrollBar:vertical {
+    margin: @space-1@ 1px @space-1@ 0;
+}
+
+#ThemeSectionDivider {
+    background: @border-subtle@;
+}
+
+#ThemeGroupTitle {
+    color: @fg-muted@;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+#ThemeGroupCount {
+    color: @fg-muted@;
+    font-family: "NSimSun";
+    font-size: 10.5px;
+}
+
+#ThemeOption {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    padding: 0;
+    text-align: left;
+}
+
+#ThemeOption:hover {
+    background: @ghost-hover@;
+}
+
+#ThemeOption[active="true"] {
+    background: @bg-active-file@;
+}
+
+#ThemeOptName {
+    color: @fg-primary@;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+#ThemeOptDesc {
+    color: @fg-muted@;
+    font-size: 10.5px;
+}
+
+#ThemePopFooter {
+    background: @bg-chrome@;
+    border-top: 1px solid @border-subtle@;
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+}
+
+#ThemeImportBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    color: @fg-primary@;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 0 @space-2@;
+}
+
+#ThemeImportBtn:hover {
+    background: @ghost-hover@;
+}
+
+/* ==================== 7.5 图形设置浮层（4.9） ==================== */
+
+#SettingsOverlay {
+    background: transparent;
+}
+
+#SettingsCard {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-lg@;
+}
+
+#SettingsHeader {
+    background: @bg-chrome@;
+    border-bottom: 1px solid @border-subtle@;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+
+#SettingsTitle {
+    color: @fg-primary@;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#SettingsJsonBtn, #SettingsBannerJsonBtn {
+    background: @bg-canvas@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-size: 12px;
+    padding: 4px @space-3@;
+}
+
+#SettingsJsonBtn:hover, #SettingsBannerJsonBtn:hover {
+    background: @ghost-hover@;
+    border-color: @border-strong@;
+}
+
+#SettingsJsonBtn:focus, #SettingsBannerJsonBtn:focus {
+    border-color: @border-focused@;
+}
+
+#SettingsCloseBtn, #SettingsResetBtn {
+    background: transparent;
+    border: none;
+    border-radius: @radius-xs@;
+    padding: 0;
+}
+
+#SettingsCloseBtn:hover, #SettingsResetBtn:hover {
+    background: @ghost-hover@;
+}
+
+#SettingsCloseBtn:pressed, #SettingsResetBtn:pressed {
+    background: @ghost-active@;
+}
+
+#SettingsResetBtn:disabled {
+    background: transparent;
+}
+
+#SettingsErrorBanner {
+    background: @bg-subtle@;
+    border-bottom: 1px solid @status-error@;
+}
+
+#SettingsErrorText {
+    color: @status-error@;
+    font-size: 12px;
+}
+
+#SettingsRestartBanner {
+    background: @status-modified-bg@;
+    border-bottom: 1px solid @border-subtle@;
+}
+
+#SettingsRestartText {
+    color: @fg-primary@;
+    font-size: 12px;
+}
+
+#SettingsScroll, #SettingsBody {
+    background: transparent;
+    border: none;
+}
+
+#SettingsGroupTitle {
+    color: @fg-muted@;
+    font-size: 11px;
+    font-weight: 600;
+    padding-left: 2px;
+}
+
+#SettingsGroupBox {
+    background: @bg-canvas@;
+    border: 1px solid @border-subtle@;
+    border-radius: @radius-md@;
+}
+
+#SettingsRowDivider {
+    background: @border-subtle@;
+}
+
+#SettingsModifiedBar {
+    background: transparent;
+    border-radius: 1px;
+}
+
+#SettingsModifiedBar[modified="true"] {
+    background: @accent-bg@;
+}
+
+#SettingsItemTitle {
+    color: @fg-primary@;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+#SettingsItemMeta {
+    color: @fg-muted@;
+    font-size: 11px;
+}
+
+#SettingsThemeCombo, #SettingsScaleCombo {
+    background: @bg-elevated@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-size: 12px;
+    padding: 3px 26px 3px 8px;
+}
+
+#SettingsThemeCombo:hover, #SettingsScaleCombo:hover {
+    border-color: @border-strong@;
+}
+
+#SettingsThemeCombo:focus, #SettingsScaleCombo:focus {
+    border-color: @border-focused@;
+}
+
+#SettingsThemeCombo:disabled, #SettingsScaleCombo:disabled {
+    background: @bg-subtle@;
+    color: @fg-muted@;
+    border-color: @border-subtle@;
+}
+
+#SettingsThemeCombo::drop-down, #SettingsScaleCombo::drop-down {
+    border: none;
+    width: 24px;
+    background: transparent;
+}
+
+#SettingsThemeCombo::down-arrow, #SettingsScaleCombo::down-arrow {
+    image: none;
+}
+
+#SettingsThemeCombo QAbstractItemView, #SettingsScaleCombo QAbstractItemView {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    selection-background-color: @bg-active-file@;
+    selection-color: @fg-primary@;
+    outline: none;
+    padding: @space-1@;
+}
+
+#SettingsThemeCombo QAbstractItemView::item, #SettingsScaleCombo QAbstractItemView::item {
+    min-height: 24px;
+    padding: 2px @space-2@;
+    border-radius: @radius-xs@;
+}
+
+#SettingsFontFamilyEdit, #SettingsTerminalShellEdit {
+    background: @bg-elevated@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-family: "NSimSun";
+    font-size: 12px;
+    padding: 3px 8px;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#SettingsFontFamilyEdit:hover, #SettingsTerminalShellEdit:hover {
+    border-color: @border-strong@;
+}
+
+#SettingsFontFamilyEdit:focus, #SettingsTerminalShellEdit:focus {
+    border-color: @border-focused@;
+}
+
+#SettingsFontFamilyEdit:disabled, #SettingsTerminalShellEdit:disabled {
+    background: @bg-subtle@;
+    color: @fg-muted@;
+    border-color: @border-subtle@;
+}
+
+#SettingsFontSizeSpin, #SettingsTabSizeSpin, #SettingsLargeFileSpin {
+    background: @bg-elevated@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    color: @fg-primary@;
+    font-family: "NSimSun";
+    font-size: 12px;
+    padding: 3px 22px 3px 8px;
+    selection-background-color: @bg-selection@;
+    selection-color: @fg-primary@;
+}
+
+#SettingsFontSizeSpin:hover, #SettingsTabSizeSpin:hover, #SettingsLargeFileSpin:hover {
+    border-color: @border-strong@;
+}
+
+#SettingsFontSizeSpin:focus, #SettingsTabSizeSpin:focus, #SettingsLargeFileSpin:focus {
+    border-color: @border-focused@;
+}
+
+#SettingsFontSizeSpin:disabled, #SettingsTabSizeSpin:disabled, #SettingsLargeFileSpin:disabled {
+    background: @bg-subtle@;
+    color: @fg-muted@;
+    border-color: @border-subtle@;
+}
+
+#SettingsFontSizeSpin::up-button, #SettingsTabSizeSpin::up-button, #SettingsLargeFileSpin::up-button,
+#SettingsFontSizeSpin::down-button, #SettingsTabSizeSpin::down-button, #SettingsLargeFileSpin::down-button {
+    subcontrol-origin: border;
+    width: 20px;
+    border: none;
+    background: transparent;
+}
+
+#SettingsFontSizeSpin::up-button:hover, #SettingsTabSizeSpin::up-button:hover, #SettingsLargeFileSpin::up-button:hover,
+#SettingsFontSizeSpin::down-button:hover, #SettingsTabSizeSpin::down-button:hover, #SettingsLargeFileSpin::down-button:hover {
+    background: @ghost-hover@;
+}
+
+#SettingsFontSizeSpin::up-arrow, #SettingsTabSizeSpin::up-arrow, #SettingsLargeFileSpin::up-arrow,
+#SettingsFontSizeSpin::down-arrow, #SettingsTabSizeSpin::down-arrow, #SettingsLargeFileSpin::down-arrow {
+    image: none;
+}
+
+/* ==================== 8. 菜单、提示、对话框与 6px 极简滚动条 ==================== */
+
+QMenu {
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-md@;
+    padding: @space-1@;
+    color: @fg-primary@;
+    font-size: 12px;
+}
+
+QMenu::item {
+    padding: @space-1@ @space-6@ @space-1@ @space-2@;
+    border-radius: @radius-xs@;
+    background: transparent;
+}
+
+QMenu::item:selected {
+    background: @ghost-hover@;
+}
+
+QMenu::item:checked {
+    background: @ghost-active@;
+}
+
+QMenu::item:disabled {
+    color: @fg-muted@;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: @space-2@ @space-2@ @space-1@ @space-2@;
+}
+
+QMenu::indicator {
+    width: 0;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: @border-subtle@;
+    margin: @space-1@ 2px;
+}
+
+QMessageBox {
+    background: @bg-elevated@;
+    color: @fg-primary@;
+}
+
+QMessageBox QLabel {
+    color: @fg-primary@;
+}
+
+QMessageBox QPushButton {
+    background: @bg-subtle@;
+    color: @fg-primary@;
+    border: 1px solid @border-default@;
+    border-radius: @radius-sm@;
+    padding: @space-1@ @space-3@;
+    min-width: 68px;
+}
+
+QMessageBox QPushButton:hover {
+    background: @ghost-hover@;
+    border-color: @border-strong@;
+}
+
+QMessageBox QPushButton:focus {
+    border-color: @border-focused@;
+}
+
+QToolTip {
+    background: @bg-elevated@;
+    color: @fg-primary@;
+    border: 1px solid @border-strong@;
+    border-radius: @radius-xs@;
+    padding: @space-1@ @space-2@;
+}
+
+QScrollBar:vertical, QScrollBar:horizontal {
+    background: transparent;
+    border: none;
+    margin: 0;
+}
+
+QScrollBar:vertical {
+    width: 6px;
+}
+
+QScrollBar:horizontal {
+    height: 6px;
+}
+
+QScrollBar::handle {
+    background: @scrollbar-thumb@;
+    border-radius: 2px;
+    border: 1px solid transparent;
+}
+
+QScrollBar::handle:vertical {
+    min-height: @space-6@;
+}
+
+QScrollBar::handle:horizontal {
+    min-width: @space-6@;
+}
+
+QScrollBar::handle:hover {
+    background: @scrollbar-thumb-hover@;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
+
+QSplitter#WorkbenchSplitter::handle {
+    background: @border-subtle@;
+}
+
+QSplitter#WorkbenchSplitter::handle:hover {
+    background: @border-strong@;
+}

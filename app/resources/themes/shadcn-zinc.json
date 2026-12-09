@@ -1,0 +1,108 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "shadcn Zinc",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#0c0c0f",
+    "editor.foreground": "#f2f2f5",
+    "sideBar.background": "#111115",
+    "editorWidget.background": "#16161b",
+    "panel.border": "#222229",
+    "editor.lineHighlightBackground": "#131318",
+    "editorLineNumber.foreground": "#6e6e7c",
+    "list.hoverBackground": "#1d1d23",
+    "list.activeSelectionBackground": "#25252d",
+    "gitDecoration.addedResourceForeground": "#4ade80",
+    "gitDecoration.modifiedResourceForeground": "#eab308",
+    "editorError.foreground": "#fb7185"
+  },
+  "tokenColors": [
+    {
+      "name": "Comments",
+      "scope": [
+        "comment",
+        "punctuation.definition.comment"
+      ],
+      "settings": {
+        "foreground": "#636370",
+        "fontStyle": "italic"
+      }
+    },
+    {
+      "name": "Keywords",
+      "scope": [
+        "keyword",
+        "storage.type",
+        "storage.modifier"
+      ],
+      "settings": {
+        "foreground": "#e08277"
+      }
+    },
+    {
+      "name": "Functions",
+      "scope": [
+        "entity.name.function",
+        "support.function",
+        "meta.function-call"
+      ],
+      "settings": {
+        "foreground": "#91b8f0"
+      }
+    },
+    {
+      "name": "Types",
+      "scope": [
+        "entity.name.type",
+        "support.type",
+        "entity.name.class",
+        "entity.name.struct"
+      ],
+      "settings": {
+        "foreground": "#e2be82"
+      }
+    },
+    {
+      "name": "Strings",
+      "scope": [
+        "string",
+        "string.quoted"
+      ],
+      "settings": {
+        "foreground": "#84c59b"
+      }
+    },
+    {
+      "name": "Numbers",
+      "scope": [
+        "constant.numeric",
+        "constant.language"
+      ],
+      "settings": {
+        "foreground": "#d8a273"
+      }
+    },
+    {
+      "name": "Macros & Attributes",
+      "scope": [
+        "meta.attribute",
+        "entity.name.tag",
+        "support.macro",
+        "meta.preprocessor"
+      ],
+      "settings": {
+        "foreground": "#b9a4e8"
+      }
+    },
+    {
+      "name": "Punctuation",
+      "scope": [
+        "punctuation",
+        "keyword.operator"
+      ],
+      "settings": {
+        "foreground": "#868694"
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "gopls", "language": "go", "version": "v0.24.0",
+    "method": "goInstall", "module": "golang.org/x/tools/gopls@v0.24.0",
+    "prerequisite": { "tool": "go", "major": 1, "minor": 27 },
+    "command": ["${installDir}/gopls.exe"], "downloads": []
+  },
+  {
+    "name": "basedpyright", "language": "python", "version": "1.40.2", "method": "wheels",
+    "command": ["${installDir}/nodejs_wheel/node.exe", "${installDir}/basedpyright/langserver.index.js", "--stdio"],
+    "downloads": [
+      {
+        "url": "https://files.pythonhosted.org/packages/de/53/0031b22e118264a57a3b64dfc0c8f0659b81af5bccd419ac62933013c601/basedpyright-1.40.2-py3-none-any.whl",
+        "sha256": "3a53aeb93a86675ded0e12bc27bd8476c1742356de07ad8cab67bff18110c690", "bytes": 13694487, "archive": "zip"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/88/d1/e3be8fa327a795bcaf7a19cd84299e338a7bce32ff0665fdce9cfa22573c/nodejs_wheel_binaries-24.19.0-py2.py3-none-win_amd64.whl",
+        "sha256": "67e3abeb9c3830cae8c8487ae8a2af7cc27dfa75af06145cee5ca7d1857c81bd", "bytes": 42448503, "archive": "zip"
+      }
+    ]
+  },
+  {
+    "name": "jdtls", "language": "java", "version": "1.61.0", "method": "tarGz",
+    "prerequisite": { "tool": "java", "major": 21, "minor": 0 },
+    "command": ["${java}", "-Declipse.application=org.eclipse.jdt.ls.core.id1", "-Dosgi.bundles.defaultStartLevel=4", "-Declipse.product=org.eclipse.jdt.ls.core.product", "-Dlog.level=ALL", "-Xmx1G", "--add-modules=ALL-SYSTEM", "--add-opens", "java.base/java.util=ALL-UNNAMED", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", "${installDir}/plugins/org.eclipse.equinox.launcher_1.8.0.v20260804-1928.jar", "-configuration", "${installDir}/config_win", "-data", "${dataDir}"],
+    "downloads": [
+      {
+        "url": "https://download.eclipse.org/jdtls/milestones/1.61.0/jdt-language-server-1.61.0-202609031315.tar.gz",
+        "sha256": "338e7e73d61836651ba2453919a0d34fa763eb4e7c03342092309bffb8934c64", "bytes": 51037522, "archive": "tarGz"
+      }
+    ]
+  },
+  {
+    "name": "clangd", "language": "cpp", "languageAliases": ["c"], "version": "23.1.0", "method": "zip",
+    "command": ["${installDir}/clangd_23.1.0/bin/clangd.exe"],
+    "downloads": [{
+      "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip",
+      "sha256": "23412a240756a162e7b98a282f36aa2a23a88db5ce16a0cbc4fef7253768c810",
+      "bytes": 29690805, "archive": "zip", "redirectHosts": ["release-assets.githubusercontent.com"]
+    }]
+  }
+]
