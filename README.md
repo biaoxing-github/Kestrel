@@ -1,4 +1,6 @@
-# Kestrel
+# Kestrel · Qt 分支
+
+这里保留原来的 C++ / Qt 界面和 Rust 后台。新版本使用 Rust 工作台；请看 [默认开发分支 `dev`](https://github.com/biaoxing-github/Kestrel/tree/dev) 的功能说明、升级方法和三方性能对比。
 
 Kestrel 是一款面向 Windows 11 x64 的轻量代码编辑器。打开项目文件夹，就能在同一个窗口里改代码、找文件、运行任务和查看 Git 更改。
 
