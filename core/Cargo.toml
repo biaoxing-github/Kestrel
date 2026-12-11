@@ -1,18 +1,23 @@
 [package]
 name = "kestrel_core"
-version = "0.1.1"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["qt-bridge"]
+qt-bridge = ["dep:cxx"]
 
 [dependencies]
 alacritty_terminal = "=0.26.0"  # API 不保证稳定，锁精确版本
 anyhow = "1.0.105"
 chardetng = "1.0.0"
-cxx = "=1.0.205"  # 必须与 Corrosion 使用的 cxxbridge 版本完全一致
+cxx = { version = "=1.0.205", optional = true }  # 必须与 Corrosion 的 cxxbridge 版本一致
 encoding_rs = "0.8.44"
+tempfile = "=3.27.0"
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 getrandom = { version = "=0.4.3", default-features = false }
 grep = "0.4.1"

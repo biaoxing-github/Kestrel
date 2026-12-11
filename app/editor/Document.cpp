@@ -1,5 +1,7 @@
 #include "editor/Document.h"
 
+#include <algorithm>
+
 #include <QByteArrayView>
 #include <QFileInfo>
 
@@ -127,6 +129,36 @@ void Document::rememberDisk()
 QString Document::load(bool forceReadOnly)
 {
     try {
+        if (QFileInfo(m_path).size() > 10 * 1024 * 1024) {
+            const auto snapshot = read_disk_snapshot(m_path.toStdString());
+            const auto path = QString::fromUtf8(snapshot->snapshot_path().data(), qsizetype(snapshot->snapshot_path().size()));
+            const auto document = m_view->sci(SCI_CREATEDISKDOCUMENT, snapshot->snapshot_skip(), sptr_t(path.utf16()));
+            if (!document)
+                return QStringLiteral("打开失败：无法建立大文件磁盘文档：%1").arg(m_path);
+            m_loading = true;
+            m_textTimer.stop();
+            m_view->sci(SCI_SETDOCPOINTER, 0, document);
+            m_view->sci(SCI_RELEASEDOCUMENT, 0, document);
+            m_view->sci(SCI_SETCODEPAGE, SC_CP_UTF8);
+            m_view->sci(SCI_SETEOLMODE, snapshot->snapshot_eol());
+            m_view->sci(SCI_SETREADONLY, snapshot->snapshot_lossy() || forceReadOnly);
+            m_view->setLanguage(nullptr);
+            m_encoding = QString::fromUtf8(snapshot->snapshot_encoding().data(), qsizetype(snapshot->snapshot_encoding().size()));
+            m_bom = snapshot->snapshot_bom();
+            m_recovery.reset();
+            m_forceReadOnly = forceReadOnly;
+            m_loaded = true;
+            m_loading = false;
+            ++m_textVersion;
+            // 既有小文件镜像由状态通知释放；磁盘正文不再复制回 Rust 全文镜像。
+            rememberDisk();
+            emit textChanged(m_textVersion);
+            emit modifiedChanged(false);
+            emit stateChanged();
+            if (snapshot->snapshot_lossy())
+                emit static_cast<Documents*>(parent())->message(QStringLiteral("解码有损，已只读打开：%1").arg(m_path));
+            return {};
+        }
         const auto loaded = read_text_file(m_path.toStdString());
         if (loaded.binary)
             return QStringLiteral("二进制文件不按文本打开：%1").arg(m_path);
@@ -136,7 +168,8 @@ QString Document::load(bool forceReadOnly)
         m_bom = loaded.bom;
         m_recovery.reset();
         m_forceReadOnly = forceReadOnly;
-        installText(data, loaded.lossy || forceReadOnly, false);
+        const bool withoutStyles = forceReadOnly || QFileInfo(m_path).size() > 10 * 1024 * 1024;
+        installText(data, loaded.lossy || forceReadOnly, false, withoutStyles);
         rememberDisk();
         emit stateChanged();
         if (loaded.lossy)
@@ -147,7 +180,7 @@ QString Document::load(bool forceReadOnly)
     }
 }
 
-void Document::installText(QByteArrayView data, bool readOnly, bool recovered)
+void Document::installText(QByteArrayView data, bool readOnly, bool recovered, bool withoutStyles)
 {
     int eol = SC_EOL_LF;
     for (qsizetype i = 0; i < data.size(); ++i) {
@@ -160,9 +193,11 @@ void Document::installText(QByteArrayView data, bool readOnly, bool recovered)
     }
     m_loading = true;
     m_textTimer.stop();
-    // 大文件确认后只读且不着色：首次安装时不分配逐字节样式，重载沿用该文档。
-    if (m_forceReadOnly && !(m_view->sci(SCI_GETDOCUMENTOPTIONS) & SC_DOCUMENTOPTION_STYLES_NONE)) {
-        const auto document = m_view->sci(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_STYLES_NONE);
+    // 大文件即使仍可编辑也不分配逐字节样式；缩小后重新装入时恢复默认文档。
+    const bool currentWithoutStyles = (m_view->sci(SCI_GETDOCUMENTOPTIONS) & SC_DOCUMENTOPTION_STYLES_NONE) != 0;
+    if (withoutStyles != currentWithoutStyles || m_view->sci(SCI_ISDISKDOCUMENT)) {
+        const auto document = m_view->sci(SCI_CREATEDOCUMENT, 0,
+                                          withoutStyles ? SC_DOCUMENTOPTION_STYLES_NONE : SC_DOCUMENTOPTION_DEFAULT);
         m_view->sci(SCI_SETDOCPOINTER, 0, document);
         m_view->sci(SCI_RELEASEDOCUMENT, 0, document);
         m_view->sci(SCI_SETCODEPAGE, SC_CP_UTF8);
@@ -180,8 +215,7 @@ void Document::installText(QByteArrayView data, bool readOnly, bool recovered)
     if (recovered)
         m_view->sci(SCI_SETUNDOSAVEPOINT, uptr_t(-1));
     m_view->sci(SCI_SETREADONLY, readOnly);
-    m_view->setLanguage(m_forceReadOnly || QFileInfo(m_path).size() > 10 * 1024 * 1024 ? nullptr
-                                                                                       : languageForPath(m_path));
+    m_view->setLanguage(withoutStyles ? nullptr : languageForPath(m_path));
     m_loaded = true;
     m_loading = false;
     ++m_textVersion;
@@ -203,7 +237,7 @@ void Document::restore(const BackupSnapshot& snapshot)
     m_savedSize = meta.disk.size;
     m_deleted = !QFileInfo::exists(m_path);
     m_recovery.reset();
-    installText(snapshot.utf8, false, true);
+    installText(snapshot.utf8, false, true, false);
     m_view->sci(SCI_SETEOLMODE, meta.eol == "CRLF" ? SC_EOL_CRLF : meta.eol == "CR" ? SC_EOL_CR : SC_EOL_LF);
     emit stateChanged();
 }
@@ -214,8 +248,24 @@ QString Document::write(const QString& path)
         return QStringLiteral("只读文档不能保存：%1").arg(m_path);
     try {
         const size_t length = size_t(m_view->sci(SCI_GETLENGTH));
-        const auto* data = reinterpret_cast<const uint8_t*>(m_view->sci(SCI_GETCHARACTERPOINTER));
-        const auto warning = write_text_file(path.toStdString(), {data, length}, m_encoding.toStdString(), m_bom);
+        auto writer = text_writer_begin(path.toStdString(), m_encoding.toStdString(), m_bom);
+        constexpr size_t chunkBytes = 256 * 1024;
+        for (size_t start = 0; start < length;) {
+            size_t end = std::min(start + chunkBytes, length);
+            // 不把 UTF-8 多字节字符拆在两个独立编码块之间。
+            while (end < length) {
+                const auto byte = static_cast<uint8_t>(m_view->sci(SCI_GETCHARAT, uptr_t(end)));
+                if ((byte & 0xc0) != 0x80)
+                    break;
+                ++end;
+            }
+            QByteArray chunk(qsizetype(end - start), Qt::Uninitialized);
+            Sci_TextRangeFull range{{Sci_Position(start), Sci_Position(end)}, chunk.data()};
+            m_view->sci(SCI_GETTEXTRANGEFULL, 0, sptr_t(&range));
+            writer->text_writer_chunk({reinterpret_cast<const uint8_t*>(chunk.constData()), size_t(chunk.size())});
+            start = end;
+        }
+        const auto warning = writer->text_writer_finish();
         m_path = path;
         rememberDisk();
         m_view->sci(SCI_SETSAVEPOINT);

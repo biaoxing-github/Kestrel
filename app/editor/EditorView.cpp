@@ -263,8 +263,8 @@ void EditorView::indentNewLine(int ch)
         return;
     const auto start = sci(SCI_POSITIONFROMLINE, line - 1);
     const auto end = sci(SCI_GETLINEENDPOSITION, line - 1);
-    const auto* buffer = reinterpret_cast<const char*>(sci(SCI_GETCHARACTERPOINTER));
-    const QByteArray previous(buffer + start, end - start);
+    const auto* buffer = reinterpret_cast<const char*>(sci(SCI_GETRANGEPOINTER, start, end - start));
+    const QByteArray previous(buffer, end - start);
     const auto trimmed = previous.trimmed();
     int indent = int(sci(SCI_GETLINEINDENTATION, line - 1));
     if (m_lang && ((QByteArray(m_lang->id) == "python" && trimmed.endsWith(':')) ||

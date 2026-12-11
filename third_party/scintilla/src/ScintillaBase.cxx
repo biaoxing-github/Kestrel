@@ -1057,6 +1057,9 @@ sptr_t ScintillaBase::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
 		return DocumentLexState()->GetIdentifier();
 
 	case Message::SetILexer:
+		// 纯文本大文件缩小并保存后恢复着色，不通过换文档丢失撤销历史。
+		if (lParam)
+			pdoc->EnsureStyles();
 		DocumentLexState()->SetInstance(static_cast<ILexer5 *>(PtrFromSPtr(lParam)));
 		return 0;
 

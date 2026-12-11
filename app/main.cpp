@@ -290,6 +290,11 @@ int main(int argc, char* argv[])
         if (!selfTest) instance.setReady();
     });
 
+    // 状态提交在线程中执行；此时创建隐藏原生窗口，让 HWND 初始化与磁盘提交重叠。
+    // 仍由 initialize 成功回调显示完整窗口，不提前显示空壳，也不跳过提交失败处理。
+    if (!instance.root().isEmpty())
+        (void)window.winId();
+
     // 旧目录没有可核实的实例身份，保留原文并报告位置，不让任意新实例接管或清理。
     for (const auto& directory : QDir(backupRoot).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (directory.fileName() != "instances" &&

@@ -5,7 +5,7 @@ use std::fs;
 
 use anyhow::{Context, Result, bail, ensure};
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
-use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use encoding_rs::{EncoderResult, Encoding, UTF_8, UTF_16BE, UTF_16LE};
 
 /// 只把 UTF-8 解码结果交给 Scintilla；编码/BOM 元数据由 EditorView 保存。
 pub struct LoadedFile {
@@ -101,6 +101,118 @@ pub fn write(path: &str, utf8: &[u8], encoding: &str, bom: bool) -> Result<Strin
     save_windows::write(path, &bytes).with_context(|| format!("写入 {path} 失败"))
 }
 
+/// 按 UTF-8 块增量编码后原子保存，编辑器可直接把磁盘文档分段写入。
+pub fn write_chunks<I, S>(path: &str, chunks: I, encoding: &str, bom: bool) -> Result<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    (|| {
+        let mut writer = TextWriter::begin(path, encoding, bom)?;
+        for chunk in chunks {
+            writer.write_chunk(chunk.as_ref())?;
+        }
+        writer.text_writer_finish()
+    })()
+    .with_context(|| format!("写入 {path} 失败"))
+}
+
+/// 持有一次保存的原子写入状态与跨块编码器。
+pub struct TextWriter {
+    encoding: &'static Encoding,
+    output: Option<save_windows::StreamFile>,
+    encoder: Option<encoding_rs::Encoder>,
+}
+
+impl TextWriter {
+    pub fn begin(path: &str, label: &str, bom: bool) -> Result<Self> {
+        let encoding = Encoding::for_label(label.as_bytes())
+            .with_context(|| format!("不支持的编码：{label}"))?;
+        let preamble: &[u8] = if !bom {
+            &[]
+        } else if encoding == UTF_8 {
+            b"\xef\xbb\xbf"
+        } else if encoding == UTF_16LE {
+            b"\xff\xfe"
+        } else if encoding == UTF_16BE {
+            b"\xfe\xff"
+        } else {
+            bail!("{} 没有 BOM", encoding.name());
+        };
+        let mut output = save_windows::StreamFile::create(path)?;
+        output.write(preamble)?;
+        let encoder = (encoding != UTF_8 && encoding != UTF_16LE && encoding != UTF_16BE)
+            .then(|| encoding.new_encoder());
+        Ok(Self {
+            encoding,
+            output: Some(output),
+            encoder,
+        })
+    }
+
+    /// 把一个完整 UTF-8 文本块写入同一目标编码器。
+    pub fn write_chunk(&mut self, text: &str) -> Result<()> {
+        let output = self.output.as_mut().expect("写入流仍打开");
+        if self.encoding == UTF_8 {
+            return output.write(text.as_bytes());
+        }
+        if self.encoding == UTF_16LE || self.encoding == UTF_16BE {
+            let mut bytes = Vec::with_capacity(text.len() * 2);
+            for unit in text.encode_utf16() {
+                bytes.extend_from_slice(&if self.encoding == UTF_16LE {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            return output.write(&bytes);
+        }
+        let encoder = self.encoder.as_mut().expect("非 UTF 编码保留流式编码器");
+        let mut encoded = Vec::with_capacity(
+            encoder
+                .max_buffer_length_from_utf8_without_replacement(text.len())
+                .context("文本块超出编码器容量")?,
+        );
+        let (status, read) =
+            encoder.encode_from_utf8_to_vec_without_replacement(text, &mut encoded, false);
+        match status {
+            EncoderResult::InputEmpty => {
+                debug_assert_eq!(read, text.len());
+                output.write(&encoded)
+            }
+            EncoderResult::Unmappable(ch) => {
+                bail!("文本包含 {} 无法表示的字符：{ch}", self.encoding.name());
+            }
+            EncoderResult::OutputFull => unreachable!("已按编码器给出的最大长度分配缓冲"),
+        }
+    }
+
+    /// 在 C++ 桥接边界验证编辑器提供的 UTF-8 字节。
+    pub fn text_writer_chunk(&mut self, bytes: &[u8]) -> Result<()> {
+        self.write_chunk(std::str::from_utf8(bytes).context("编辑缓冲不是合法 UTF-8")?)
+    }
+
+    pub fn text_writer_finish(&mut self) -> Result<String> {
+        if let Some(encoder) = self.encoder.as_mut() {
+            let mut encoded = Vec::with_capacity(64);
+            let (status, read) =
+                encoder.encode_from_utf8_to_vec_without_replacement("", &mut encoded, true);
+            ensure!(read == 0, "{} 编码器消费了空输入", self.encoding.name());
+            ensure!(
+                status == EncoderResult::InputEmpty,
+                "{} 编码结束失败",
+                self.encoding.name()
+            );
+            self.output
+                .as_mut()
+                .expect("写入流仍打开")
+                .write(&encoded)?;
+        }
+        self.encoder = None;
+        self.output.take().expect("写入流只完成一次").finish()
+    }
+}
+
 // Win32 资源和失败恢复只属于文件写入，不暴露新的跨语言接口。
 mod save_windows {
     use anyhow::{Context, Result, bail, ensure};
@@ -158,76 +270,159 @@ mod save_windows {
         }
     }
 
+    enum Destination {
+        New(PathBuf),
+        Replace {
+            target: PathBuf,
+            temp: PathBuf,
+            backup: PathBuf,
+        },
+    }
+
+    pub(super) struct StreamFile {
+        file: Option<File>,
+        destination: Destination,
+        preserve_on_drop: bool,
+    }
+
+    impl StreamFile {
+        pub(super) fn create(path: &str) -> Result<Self> {
+            match File::open(path) {
+                Ok(file) => {
+                    let target = final_target(&file)?;
+                    drop(file);
+                    let parent = target.parent().expect("最终文件路径为绝对路径");
+                    let nonce = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .expect("Windows 系统时间晚于 Unix 纪元")
+                        .as_nanos();
+                    let stem = format!(".kestrel-save-{}-{nonce}", std::process::id());
+                    let temp = parent.join(format!("{stem}.tmp"));
+                    let backup = parent.join(format!("{stem}.bak"));
+                    let file = File::create_new(&temp)
+                        .with_context(|| format!("创建同目录临时文件 {} 失败", temp.display()))?;
+                    Ok(Self {
+                        file: Some(file),
+                        destination: Destination::Replace {
+                            target,
+                            temp,
+                            backup,
+                        },
+                        preserve_on_drop: false,
+                    })
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let target = PathBuf::from(path);
+                    let file = File::options()
+                        .write(true)
+                        .create_new(true)
+                        .open(&target)
+                        .with_context(|| format!("创建新文件 {} 失败", target.display()))?;
+                    Ok(Self {
+                        file: Some(file),
+                        destination: Destination::New(target),
+                        preserve_on_drop: false,
+                    })
+                }
+                Err(error) => Err(error).context("打开保存目标失败"),
+            }
+        }
+
+        pub(super) fn write(&mut self, bytes: &[u8]) -> Result<()> {
+            self.file
+                .as_mut()
+                .expect("尚未完成原子写入")
+                .write_all(bytes)
+                .context("写入临时文件失败")
+        }
+
+        pub(super) fn finish(mut self) -> Result<String> {
+            let file = self.file.take().expect("尚未完成原子写入");
+            if unsafe { FlushFileBuffers(file.as_raw_handle()) } == 0 {
+                let error =
+                    anyhow::Error::new(io::Error::last_os_error()).context("刷新临时文件失败");
+                drop(file);
+                return Err(self.cleanup(error));
+            }
+            drop(file);
+            match &self.destination {
+                Destination::New(_) => {
+                    self.preserve_on_drop = true;
+                    Ok(String::new())
+                }
+                Destination::Replace {
+                    target,
+                    temp,
+                    backup,
+                } => {
+                    let target_w = wide(target);
+                    let backup_w = wide(backup);
+                    if unsafe {
+                        ReplaceFileW(
+                            target_w.as_ptr(),
+                            wide(temp).as_ptr(),
+                            backup_w.as_ptr(),
+                            0,
+                            ptr::null(),
+                            ptr::null(),
+                        )
+                    } == 0
+                    {
+                        let error = io::Error::last_os_error();
+                        if error.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)
+                            && unsafe { MoveFileExW(backup_w.as_ptr(), target_w.as_ptr(), 0) } == 0
+                        {
+                            let restore_error = io::Error::last_os_error();
+                            self.preserve_on_drop = true;
+                            bail!(
+                                "ReplaceFileW 失败：{error}；恢复原文件失败：{restore_error}；备份路径：{}；保留全部文件",
+                                backup.display()
+                            );
+                        }
+                        return Err(self
+                            .cleanup(anyhow::Error::new(error).context("ReplaceFileW 替换失败")));
+                    }
+                    self.preserve_on_drop = true;
+                    Ok(match fs::remove_file(backup) {
+                        Ok(()) => String::new(),
+                        Err(error) => format!(
+                            "文件已保存，但删除备份失败：{error}；残留备份：{}",
+                            backup.display()
+                        ),
+                    })
+                }
+            }
+        }
+
+        fn cleanup(&mut self, error: anyhow::Error) -> anyhow::Error {
+            let path = match &self.destination {
+                Destination::New(path) => path,
+                Destination::Replace { temp, .. } => temp,
+            };
+            self.preserve_on_drop = true;
+            cleanup(path, error)
+        }
+    }
+
+    impl Drop for StreamFile {
+        fn drop(&mut self) {
+            if self.preserve_on_drop {
+                return;
+            }
+            let path = match &self.destination {
+                Destination::New(path) => path,
+                Destination::Replace { temp, .. } => temp,
+            };
+            // 先关闭本次写入的句柄，再清理未提交的临时文件。
+            drop(self.file.take());
+            let _ = fs::remove_file(path);
+        }
+    }
+
     pub(super) fn write(path: &str, bytes: &[u8]) -> Result<String> {
-        let file = match File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::write(path, bytes).context("写入新文件失败")?;
-                return Ok(String::new());
-            }
-            Err(error) => return Err(error).context("打开保存目标失败"),
-        };
-        let target = final_target(&file)?;
-        drop(file);
-        let parent = target.parent().expect("最终文件路径为绝对路径");
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("Windows 系统时间晚于 Unix 纪元")
-            .as_nanos();
-        let stem = format!(".kestrel-save-{}-{nonce}", std::process::id());
-        let temp = parent.join(format!("{stem}.tmp"));
-        let backup = parent.join(format!("{stem}.bak"));
-        let mut replacement = File::create_new(&temp)
-            .with_context(|| format!("创建同目录临时文件 {} 失败", temp.display()))?;
-        let written = (|| -> Result<()> {
-            replacement.write_all(bytes).context("写入临时文件失败")?;
-            if unsafe { FlushFileBuffers(replacement.as_raw_handle()) } == 0 {
-                return Err(io::Error::last_os_error()).context("刷新临时文件失败");
-            }
-            Ok(())
-        })();
-        // ReplaceFileW 需要独占打开 replacement，写入句柄必须先关闭。
-        drop(replacement);
-        if let Err(error) = written {
-            return Err(cleanup(&temp, error));
-        }
-        let target_w = wide(&target);
-        let backup_w = wide(&backup);
-        if unsafe {
-            ReplaceFileW(
-                target_w.as_ptr(),
-                wide(&temp).as_ptr(),
-                backup_w.as_ptr(),
-                0,
-                ptr::null(),
-                ptr::null(),
-            )
-        } == 0
-        {
-            let error = io::Error::last_os_error();
-            // 总传备份名：1176/其他失败原文件保留；1177 原文件已移动到 backup。
-            if error.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)
-                && unsafe { MoveFileExW(backup_w.as_ptr(), target_w.as_ptr(), 0) } == 0
-            {
-                let restore_error = io::Error::last_os_error();
-                bail!(
-                    "ReplaceFileW 失败：{error}；恢复原文件失败：{restore_error}；备份路径：{}；保留全部文件",
-                    backup.display()
-                );
-            }
-            return Err(cleanup(
-                &temp,
-                anyhow::Error::new(error).context("ReplaceFileW 替换失败"),
-            ));
-        }
-        // ReplaceFileW已经提交新正文，备份清理失败不能将已保存的文档误报为失败。
-        Ok(match fs::remove_file(&backup) {
-            Ok(()) => String::new(),
-            Err(error) => format!(
-                "文件已保存，但删除备份失败：{error}；残留备份：{}",
-                backup.display()
-            ),
-        })
+        let mut output = StreamFile::create(path)?;
+        output.write(bytes)?;
+        output.finish()
     }
 }
 
@@ -353,5 +548,61 @@ mod tests {
         assert!(encode(b"\xff", "UTF-8", false).is_err());
         assert!(encode(b"abc", "not-an-encoding", false).is_err());
         assert!(encode("😀".as_bytes(), "GBK", false).is_err());
+    }
+
+    #[test]
+    fn chunked_saves_match_all_document_encodings_and_keep_old_target_on_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let text = "中文编码往返\r\n第二行🐦";
+        let utf8 = directory.path().join("utf8.txt");
+        write_chunks(
+            &utf8.to_string_lossy(),
+            ["中文", "编码往返\r\n", "第二行🐦"],
+            "UTF-8",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(&utf8).unwrap(),
+            [b"\xef\xbb\xbf".as_slice(), text.as_bytes()].concat()
+        );
+
+        let le = directory.path().join("utf16le.txt");
+        write_chunks(
+            &le.to_string_lossy(),
+            ["中文编码", "往返\r\n第二行🐦"],
+            "UTF-16LE",
+            true,
+        )
+        .unwrap();
+        let expected_le = [
+            b"\xff\xfe".as_slice(),
+            &text
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        ]
+        .concat();
+        assert_eq!(fs::read(&le).unwrap(), expected_le);
+
+        let gbk = directory.path().join("gbk.txt");
+        write_chunks(&gbk.to_string_lossy(), ["中", "文"], "GBK", false).unwrap();
+        assert_eq!(fs::read(&gbk).unwrap(), [0xd6, 0xd0, 0xce, 0xc4]);
+
+        let iso_text = "日本語を分割して保存します";
+        let expected_iso = encode(iso_text.as_bytes(), "ISO-2022-JP", false).unwrap();
+        let iso = directory.path().join("stateful.txt");
+        write_chunks(
+            &iso.to_string_lossy(),
+            ["日本", "語を", "分割して", "保存します"],
+            "ISO-2022-JP",
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&iso).unwrap(), expected_iso);
+
+        fs::write(&gbk, b"keep existing bytes").unwrap();
+        assert!(write_chunks(&gbk.to_string_lossy(), ["中文", "😀"], "GBK", false).is_err());
+        assert_eq!(fs::read(&gbk).unwrap(), b"keep existing bytes");
     }
 }

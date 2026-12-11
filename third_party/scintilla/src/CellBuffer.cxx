@@ -35,6 +35,7 @@
 #include "SparseVector.h"
 #include "ChangeHistory.h"
 #include "CellBuffer.h"
+#include "DiskLines.h"
 #include "UndoHistory.h"
 #include "UniConversion.h"
 
@@ -156,7 +157,7 @@ public:
 template <typename POS>
 class LineVector : public ILineVector {
 	static constexpr size_t initialSize = 0x100;
-	Partitioning<POS> starts{initialSize};
+	DiskLines<POS> starts{initialSize};
 	PerLine *perLine {};
 	LineStartIndex<POS> startsUTF16;
 	LineStartIndex<POS> startsUTF32;
@@ -180,6 +181,7 @@ class LineVector : public ILineVector {
 		return static_cast<Sci::Line>(line);
 	}
 public:
+	void OpenDisk(const DiskText *source) { starts.Open(source); }
 	void Init() override {
 		starts.DeleteAll();
 		if (perLine) {
@@ -342,6 +344,21 @@ CellBuffer::CellBuffer(bool hasStyles_, bool largeDocument_) :
 
 CellBuffer::~CellBuffer() noexcept = default;
 
+char SplitView::CharAt(size_t position) const noexcept {
+	if (provider) return provider->CharAt(position);
+	if (position < length1) return segment1[position];
+	if (position < length) return segment2[position];
+	return 0;
+}
+
+void CellBuffer::OpenDisk(const wchar_t *path, Sci::Position skip) {
+	substance.Open(path, skip);
+	auto lines = std::make_unique<LineVector<Sci::Position>>();
+	lines->OpenDisk(&substance);
+	lines->SetPerLine(perLine);
+	plv = std::move(lines);
+}
+
 char CellBuffer::CharAt(Sci::Position position) const noexcept {
 	return substance.ValueAt(position);
 }
@@ -401,6 +418,7 @@ Sci::Position CellBuffer::GapPosition() const noexcept {
 }
 
 SplitView CellBuffer::AllView() const noexcept {
+	if (IsDisk()) return SplitView{nullptr, 0, nullptr, static_cast<size_t>(Length()), this};
 	const size_t length = substance.Length();
 	size_t length1 = substance.GapPosition();
 	if (length1 == 0) {
@@ -590,6 +608,7 @@ bool CellBuffer::ContainsLineEnd(const char *s, Sci::Position length) const noex
 }
 
 void CellBuffer::SetPerLine(PerLine *pl) noexcept {
+	perLine = pl;
 	plv->SetPerLine(pl);
 }
 
@@ -681,6 +700,13 @@ bool CellBuffer::IsLarge() const noexcept {
 
 bool CellBuffer::HasStyles() const noexcept {
 	return hasStyles;
+}
+
+void CellBuffer::EnsureStyles() {
+	if (!hasStyles) {
+		style.InsertValue(0, substance.Length(), 0);
+		hasStyles = true;
+	}
 }
 
 void CellBuffer::SetSavePoint() {

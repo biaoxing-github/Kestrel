@@ -8,6 +8,8 @@
 #ifndef CELLBUFFER_H
 #define CELLBUFFER_H
 
+#include "DiskText.h"
+
 namespace Scintilla::Internal {
 
 struct Failure : public std::runtime_error {
@@ -46,29 +48,23 @@ struct Action {
 	Sci::Position lenData = 0;
 };
 
+class CellBuffer;
 struct SplitView {
 	const char *segment1 = nullptr;
 	size_t length1 = 0;
 	const char *segment2 = nullptr;
 	size_t length = 0;
+	const CellBuffer *provider = nullptr;
 
 	bool operator==(const SplitView &other) const noexcept {
-		return segment1 == other.segment1 && length1 == other.length1 &&
+		return provider == other.provider && segment1 == other.segment1 && length1 == other.length1 &&
 			segment2 == other.segment2 && length == other.length;
 	}
 	bool operator!=(const SplitView &other) const noexcept {
 		return !(*this == other);
 	}
 
-	[[nodiscard]] char CharAt(size_t position) const noexcept {
-		if (position < length1) {
-			return segment1[position];
-		}
-		if (position < length) {
-			return segment2[position];
-		}
-		return 0;
-	}
+	[[nodiscard]] char CharAt(size_t position) const noexcept;
 };
 
 struct ChangedRange {
@@ -99,7 +95,7 @@ class CellBuffer {
 private:
 	bool hasStyles;
 	bool largeDocument;
-	SplitVector<char> substance;
+	DiskText substance;
 	SplitVector<char> style;
 	bool readOnly;
 	bool utf8Substance;
@@ -111,6 +107,7 @@ private:
 	std::unique_ptr<ChangeHistory> changeHistory;
 
 	std::unique_ptr<ILineVector> plv;
+	PerLine *perLine = nullptr;
 
 	[[nodiscard]] bool UTF8LineEndOverlaps(Sci::Position position) const noexcept;
 	[[nodiscard]] bool UTF8IsCharacterBoundary(Sci::Position position) const;
@@ -130,6 +127,8 @@ public:
 	CellBuffer &operator=(const CellBuffer &) = delete;
 	CellBuffer &operator=(CellBuffer &&) = delete;
 	~CellBuffer() noexcept;
+	void OpenDisk(const wchar_t *path, Sci::Position skip);
+	bool IsDisk() const noexcept { return substance.IsDisk(); }
 
 	/// Retrieving positions outside the range of the buffer works and returns 0
 	[[nodiscard]] char CharAt(Sci::Position position) const noexcept;
@@ -174,6 +173,8 @@ public:
 	void SetReadOnly(bool set) noexcept;
 	[[nodiscard]] bool IsLarge() const noexcept;
 	[[nodiscard]] bool HasStyles() const noexcept;
+	// 按需启用样式，不更换正文或撤销历史；供大文件缩小后恢复词法着色。
+	void EnsureStyles();
 
 	/// The save point is a marker in the undo stack where the container has stated that
 	/// the buffer was saved. Undo and redo can move over the save point.

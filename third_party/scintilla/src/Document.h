@@ -398,6 +398,8 @@ public:
 	std::unique_ptr<IDecorationList> decorations;
 
 	explicit Document(Scintilla::DocumentOption options);
+	void OpenDisk(const wchar_t *path, Sci::Position skip) { cb.OpenDisk(path, skip); }
+	bool IsDisk() const noexcept { return cb.IsDisk(); }
 	// Deleted so Document objects can not be copied.
 	Document(const Document &) = delete;
 	Document(Document &&) = delete;
@@ -527,6 +529,8 @@ public:
 	bool IsReadOnly() const noexcept { return cb.IsReadOnly(); }
 	bool IsLarge() const noexcept { return cb.IsLarge(); }
 	Scintilla::DocumentOption Options() const noexcept;
+	// 显式安装词法器时才启用样式，保留原正文、选区和撤销记录。
+	void EnsureStyles();
 
 	void DelChar(Sci::Position pos);
 	void DelCharBack(Sci::Position pos);

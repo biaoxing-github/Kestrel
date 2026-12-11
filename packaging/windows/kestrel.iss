@@ -3,10 +3,15 @@
   #error 编译器版本必须与toolchain.json一致
 #endif
 #ifndef AppVersion
-  #error AppVersion必须由tools/package.ps1从CMake传入
+  #error AppVersion 必须由 tools/package.ps1 传入
 #endif
 #ifndef PayloadDir
-  #error PayloadDir必须指向本轮dist/app
+  #error PayloadDir 必须指向本轮部署目录
+#endif
+#ifdef RustPayload
+  #define AppIcon "kestrel.ico"
+#else
+  #define AppIcon "kestrel.exe"
 #endif
 #define Extensions ".txt .md .markdown .log .json .jsonc .toml .yaml .yml .xml .ini .cfg .conf .go .py .rs .java .c .h .cc .cpp .cxx .hpp .hxx .cmake .gradle .kts .js .ts .jsx .tsx .html .css .sql .sh .ps1 .bat .cmd"
 
@@ -14,7 +19,6 @@
 AppId={{787CF2B0-6199-4DE6-AC90-43392790CD90}
 AppName=Kestrel
 AppVersion={#AppVersion}
-VersionInfoVersion={#AppVersion}
 AppPublisher=Kestrel
 DefaultDirName={localappdata}\Programs\Kestrel
 DisableDirPage=no
@@ -23,7 +27,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.22000
-UninstallDisplayIcon={app}\kestrel.exe
+UninstallDisplayIcon={app}\{#AppIcon}
 SetupIconFile=kestrel.ico
 OutputBaseFilename=Kestrel-{#AppVersion}-windows-x64-setup
 Compression=lzma2
@@ -48,11 +52,8 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\Kestrel"; Filename: "{app}\kestrel.exe"; WorkingDir: "{%USERPROFILE}"
-Name: "{userdesktop}\Kestrel"; Filename: "{app}\kestrel.exe"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
-
-[Run]
-Filename: "{app}\kestrel.exe"; WorkingDir: "{%USERPROFILE}"; Description: "启动 Kestrel"; Flags: nowait postinstall skipifsilent
+Name: "{userprograms}\Kestrel"; Filename: "{app}\kestrel.exe"; IconFilename: "{app}\{#AppIcon}"; WorkingDir: "{%USERPROFILE}"
+Name: "{userdesktop}\Kestrel"; Filename: "{app}\kestrel.exe"; IconFilename: "{app}\{#AppIcon}"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
 
 [InstallDelete]
 Type: files; Name: "{userdesktop}\Kestrel.lnk"; Tasks: not desktopicon
@@ -65,7 +66,7 @@ Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open"; Flags: deletekey; T
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kestrel.Open"; Flags: deletekey; Tasks: not foldercontext
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Kestrel.Open"; Flags: deletekey; Tasks: not foldercontext
 Root: HKCU; Subkey: "Software\Classes\Kestrel.Text"; ValueType: string; ValueData: "Kestrel 文本文档"; Flags: uninsdeletekey; Tasks: fileassoc
-Root: HKCU; Subkey: "Software\Classes\Kestrel.Text\DefaultIcon"; ValueType: string; ValueData: """{app}\kestrel.exe"",0"; Tasks: fileassoc
+Root: HKCU; Subkey: "Software\Classes\Kestrel.Text\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppIcon}"",0"; Tasks: fileassoc
 Root: HKCU; Subkey: "Software\Classes\Kestrel.Text\shell\open"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: fileassoc
 Root: HKCU; Subkey: "Software\Classes\Kestrel.Text\shell\open\command"; ValueType: string; ValueData: """{app}\kestrel.exe"" ""%1"""; Tasks: fileassoc
 Root: HKCU; Subkey: "Software\Classes\Applications\kestrel.exe"; Flags: uninsdeletekey; Tasks: fileassoc
@@ -82,14 +83,14 @@ Root: HKCU; Subkey: "Software\Classes\Applications\kestrel.exe\SupportedTypes"; 
 #define Extension ""
 #for {RemainingExtensions = Extensions + " "; Len(RemainingExtensions) > 0; RemainingExtensions = Copy(RemainingExtensions, Pos(" ", RemainingExtensions) + 1)} Extension = Copy(RemainingExtensions, 1, Pos(" ", RemainingExtensions) - 1), ExtensionEntry
 Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open"; ValueType: string; ValueData: "用 Kestrel 打开"; Flags: uninsdeletekey; Tasks: filecontext
-Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\kestrel.exe"; Tasks: filecontext
+Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppIcon}"; Tasks: filecontext
 Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: filecontext
 Root: HKCU; Subkey: "Software\Classes\*\shell\Kestrel.Open\command"; ValueType: string; ValueData: """{app}\kestrel.exe"" ""%1"""; Tasks: filecontext
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kestrel.Open"; ValueType: string; ValueData: "用 Kestrel 打开"; Flags: uninsdeletekey; Tasks: foldercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\kestrel.exe"; Tasks: foldercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppIcon}"; Tasks: foldercontext
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kestrel.Open\command"; ValueType: string; ValueData: """{app}\kestrel.exe"" ""%1"""; Tasks: foldercontext
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Kestrel.Open"; ValueType: string; ValueData: "用 Kestrel 打开"; Flags: uninsdeletekey; Tasks: foldercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\kestrel.exe"; Tasks: foldercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Kestrel.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppIcon}"; Tasks: foldercontext
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Kestrel.Open\command"; ValueType: string; ValueData: """{app}\kestrel.exe"" ""%V"""; Tasks: foldercontext
 
 [Code]
@@ -217,6 +218,7 @@ begin
     Text.AutoSize := False; Text.WordWrap := True;
     Text.Caption := '将删除程序、快捷方式及 Kestrel 注册的打开方式。' + #13#10 +
       '设置、会话、未保存备份、日志和用户项目都会保留。' + #13#10 +
+      ExpandConstant('{localappdata}\Kestrel Rust') + #13#10 +
       ExpandConstant('{localappdata}\Kestrel') + #13#10 + ExpandConstant('{userappdata}\Kestrel');
     Check := TNewCheckBox.Create(Form); Check.Parent := Form;
     Check.SetBounds(ScaleX(16), ScaleY(103), ScaleX(458), ScaleY(24));
@@ -283,7 +285,8 @@ begin
       RaiseException('语言服务未能全部清理：' + Directory);
   end;
   if Step = usPostUninstall then begin
-    Message := '用户数据保留在：' + #13#10 + ExpandConstant('{localappdata}\Kestrel') + #13#10 +
+    Message := '用户数据保留在：' + #13#10 + ExpandConstant('{localappdata}\Kestrel Rust') + #13#10 +
+      ExpandConstant('{localappdata}\Kestrel') + #13#10 +
       ExpandConstant('{userappdata}\Kestrel');
     if DirExists(ExpandConstant('{app}')) then
       Message := Message + #13#10 + '安装目录中仍有文件（卸载器结束后再核对）：' + ExpandConstant('{app}');

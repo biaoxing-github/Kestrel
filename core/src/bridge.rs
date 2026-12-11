@@ -169,6 +169,20 @@ pub(crate) mod ffi {
         /// 编译 VS Code color-theme.json（JSONC）；返回 {name, dark, colors, ansi}，见 theme.rs
         fn compile_theme(jsonc: &str, fallback_name: &str) -> Result<String>;
         fn read_text_file(path: &str) -> Result<LoadedFile>;
+        type DiskSnapshot;
+        /// 新建不可变 UTF-8 磁盘快照；两种 UI 使用相同的编码、BOM、只读和换行判定。
+        fn read_disk_snapshot(path: &str) -> Result<Box<DiskSnapshot>>;
+        fn snapshot_path(self: &DiskSnapshot) -> &str;
+        fn snapshot_skip(self: &DiskSnapshot) -> u64;
+        fn snapshot_encoding(self: &DiskSnapshot) -> &str;
+        fn snapshot_bom(self: &DiskSnapshot) -> bool;
+        fn snapshot_lossy(self: &DiskSnapshot) -> bool;
+        fn snapshot_eol(self: &DiskSnapshot) -> u32;
+        type TextWriter;
+        /// 逐块保存正文；只有finish成功后才替换目标文件。
+        fn text_writer_begin(path: &str, encoding: &str, bom: bool) -> Result<Box<TextWriter>>;
+        fn text_writer_chunk(self: &mut TextWriter, chunk: &[u8]) -> Result<()>;
+        fn text_writer_finish(self: &mut TextWriter) -> Result<String>;
         /// 保存成功返回清理警告（无警告为空）；写盘失败仍通过Result报告。
         fn write_text_file(path: &str, utf8: &[u8], encoding: &str, bom: bool) -> Result<String>;
         fn search_start(self: &Core, generation: u64, root: &str, opts_json: &str);
@@ -936,6 +950,18 @@ fn read_text_file(path: &str) -> anyhow::Result<ffi::LoadedFile> {
     })
 }
 
+use crate::disk_snapshot::DiskSnapshot;
+fn read_disk_snapshot(path: &str) -> anyhow::Result<Box<DiskSnapshot>> {
+    crate::disk_snapshot::read(path)
+        .map(Box::new)
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
+use crate::textio::TextWriter;
+fn text_writer_begin(path: &str, encoding: &str, bom: bool) -> anyhow::Result<Box<TextWriter>> {
+    TextWriter::begin(path, encoding, bom)
+        .map(Box::new)
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
 fn write_text_file(path: &str, utf8: &[u8], encoding: &str, bom: bool) -> anyhow::Result<String> {
     // cxx 只传 Display 文本，在边界展开错误链，保留文件占用、权限等真实系统原因。
     crate::textio::write(path, utf8, encoding, bom).map_err(|error| anyhow::anyhow!("{error:#}"))

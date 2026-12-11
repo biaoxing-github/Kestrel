@@ -17,7 +17,23 @@ use std::thread::JoinHandle;
 use crate::hub::{Event, Hub};
 use crate::term::Terminals;
 use config::Task;
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// 用户选择时看到的执行参数；实际启动只使用工作线程刚识别出的 Task。
+#[derive(Deserialize)]
+pub struct RunSelection {
+    pub id: String,
+    command: Vec<String>,
+    cwd: String,
+    env: HashMap<String, String>,
+}
+
+impl RunSelection {
+    fn matches(&self, task: &Task) -> bool {
+        self.command == task.command && self.cwd == task.cwd && self.env == task.env
+    }
+}
 
 struct Shared {
     session: u64,
@@ -44,6 +60,7 @@ enum Command {
         task_id: String,
         file: String,
         cells: (u16, u16),
+        selection: Option<RunSelection>,
     },
     Stop {
         session: u64,
@@ -156,6 +173,28 @@ impl Tasks {
                 task_id: task_id.into(),
                 file: file.into(),
                 cells: (cols, rows),
+                selection: None,
+            })
+            .expect("任务线程存活");
+    }
+
+    /// Rust 门面在保存后请求复核并执行。同一个 worker 消息完成两步，文件监听不能清空中间快照。
+    pub fn run_selected(
+        &self,
+        session: u64,
+        generation: u64,
+        file: &str,
+        selection: RunSelection,
+        cells: (u16, u16),
+    ) {
+        self.sender()
+            .send(Command::Run {
+                session,
+                generation,
+                task_id: selection.id.clone(),
+                file: file.into(),
+                cells,
+                selection: Some(selection),
             })
             .expect("任务线程存活");
     }
@@ -372,8 +411,63 @@ fn worker_loop(
                 task_id,
                 file,
                 cells,
+                selection,
             } => {
-                let task = {
+                let task = if let Some(selection) = selection {
+                    let expected = ticket.load(Ordering::Acquire);
+                    let (root, tasks_file, python) = {
+                        let state = shared.lock().expect("任务状态锁");
+                        if state.session != session
+                            || state.generation != generation
+                            || state.file != file
+                        {
+                            continue;
+                        }
+                        (
+                            state.workspace.clone(),
+                            state.tasks_file.clone(),
+                            state.python.clone(),
+                        )
+                    };
+                    let mut tools = discover::SystemTools {
+                        ticket: ticket.clone(),
+                        expected,
+                    };
+                    // 即使文件通知还在去抖，也按磁盘上的任务配置再次确认用户选中的命令。
+                    cache.invalidate(&json!({"changes":[{"path":config::path_text(&tasks_file)}]}));
+                    let (items, errors) = discover::discover(
+                        &mut cache,
+                        &mut tools,
+                        &root,
+                        &tasks_file,
+                        &PathBuf::from(&file),
+                        &python,
+                    );
+                    let state = shared.lock().expect("任务状态锁");
+                    if state.session != session
+                        || state.generation != generation
+                        || ticket.load(Ordering::Acquire) != expected
+                    {
+                        continue;
+                    }
+                    let task = items.iter().find(|task| task.id == task_id);
+                    let message = match task {
+                        None => Some("任务已删除或改名，请重新选择"),
+                        Some(task) if !task.enabled => Some(task.reason.as_str()),
+                        Some(task) if !selection.matches(task) => {
+                            Some("任务命令已变化，请确认新列表后重新选择")
+                        }
+                        Some(_) => None,
+                    };
+                    if let Some(message) = message {
+                        hub.push(Event::TasksList(session, json!({
+                            "gen":generation.to_string(),"workspace":config::path_text(&root),"file":file,
+                            "items":items,"errors":errors,"runError":message
+                        })));
+                        continue;
+                    }
+                    task.cloned()
+                } else {
                     let state = shared.lock().expect("任务状态锁");
                     if state.session != session {
                         continue;

@@ -18,7 +18,7 @@ if ((Test-Path -LiteralPath $output) -and @(Get-ChildItem -LiteralPath $output -
 New-Item -ItemType Directory -Force $output | Out-Null
 if (-not $env:KESTREL_QT_DIR) { throw '请将 KESTREL_QT_DIR 设为 Qt 6.8.3 的 msvc2022_64 目录' }
 if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'dev.ps1') -Preset win-release
+    & (Join-Path $PSScriptRoot 'dev.ps1') -Preset win-release -Ui Qt
     if ($LASTEXITCODE) { throw 'win-release 构建失败' }
 }
 $env:PATH = "$env:KESTREL_QT_DIR\bin;$env:PATH"

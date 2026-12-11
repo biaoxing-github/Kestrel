@@ -738,7 +738,7 @@ checksum = "a0560e3f9a9a03ea6b6e90b41138c5db9e21526c99eb192c1a26c68176593285"
 
 [[package]]
 name = "kestrel_core"
-version = "0.1.1"
+version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -762,6 +762,7 @@ dependencies = [
  "sha2",
  "simplelog",
  "tar",
+ "tempfile",
  "ureq",
  "windows-sys 0.61.2",
  "xxhash-rust",

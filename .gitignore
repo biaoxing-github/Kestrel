@@ -1,0 +1,8 @@
+/build/
+/dist/
+/core/target/
+/rust-ui/target/
+/CMakeUserPresets.json
+/.codex/
+/.vs/
+/.vscode/

@@ -6,9 +6,9 @@ use std::cell::RefCell;
 mod batch;
 #[cfg(not(test))]
 mod catalog;
-pub(crate) mod result;
+pub mod result;
 #[cfg(not(test))]
-pub(crate) use catalog::Catalog;
+pub use catalog::Catalog;
 
 struct Scratch {
     matcher: Matcher,

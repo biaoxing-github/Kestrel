@@ -1,7 +1,7 @@
 //! VS Code color-theme.json → Kestrel 主题令牌。
 //!
 //! 逐项移植自原型 `design-prototype.html` 的 `compileVsCodeTheme()`：令牌名、回退色、混色比例保持一致，
-//! 单测逐项比对保存在 `testdata/prototype_themes.json` 的原型导出结果。
+//! 单测用原型导出的结果（`testdata/prototype_themes.json`，由 `tools/export-prototype-themes.mjs` 生成）逐项比对。
 //! 与原型有意不同的两处：
 //! - `type` 为 `hcLight`（高对比度亮色）时按亮色处理，原型会误判为深色；
 //! - 查找语法色时先找作用域完全相同的规则，再按前缀匹配。原型只按前缀匹配，

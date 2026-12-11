@@ -54,7 +54,8 @@ private:
     void rememberDisk();
     // 装入快照不恢复旧撤销史；恢复正文即使为空也必须保持 dirty。
     void restore(const BackupSnapshot& snapshot);
-    void installText(QByteArrayView data, bool readOnly, bool recovered);
+    // 大文件纯文本跳过逐字节样式缓冲；阈值切换会在重新装入正文时恢复。
+    void installText(QByteArrayView data, bool readOnly, bool recovered, bool withoutStyles);
     quint64 m_id;
     QString m_path;
     QPointer<EditorView> m_view;

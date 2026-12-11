@@ -34,7 +34,7 @@ struct Job {
     thread: JoinHandle<()>,
 }
 
-pub(crate) struct Catalog {
+pub struct Catalog {
     hub: Arc<Hub<Event>>,
     latest: Arc<Mutex<Latest>>,
     job: Mutex<Option<Job>>,

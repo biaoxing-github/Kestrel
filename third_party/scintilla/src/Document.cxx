@@ -2004,6 +2004,13 @@ DocumentOption Document::Options() const noexcept {
 		(cb.HasStyles() ? DocumentOption::Default : DocumentOption::StylesNone);
 }
 
+void Document::EnsureStyles() {
+	if (!cb.HasStyles()) {
+		cb.EnsureStyles();
+		ModifiedAt(0);
+	}
+}
+
 bool Document::IsWhiteLine(Sci::Line line) const {
 	Sci::Position currentChar = LineStart(line);
 	const Sci::Position endLine = LineEnd(line);
@@ -2314,6 +2321,18 @@ namespace {
 
 // Equivalent of memchr over the split view
 ptrdiff_t SplitFindChar(const SplitView &view, size_t start, size_t length, int ch) noexcept {
+	if (view.provider) {
+		// 分块搜索不触发全文指针，匹配本身仍通过统一字符访问支持跨片段结果。
+		std::array<char, 65536> bytes;
+		while (length) {
+			const auto count = std::min(length, bytes.size());
+			view.provider->GetCharRange(bytes.data(), start, count);
+			const char *match = static_cast<const char *>(memchr(bytes.data(), ch, count));
+			if (match) return start + (match - bytes.data());
+			start += count; length -= count;
+		}
+		return -1;
+	}
 	size_t range1Length = 0;
 	if (start < view.length1) {
 		range1Length = std::min(length, view.length1 - start);

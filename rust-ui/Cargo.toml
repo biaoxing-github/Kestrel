@@ -1,0 +1,36 @@
+[package]
+name = "kestrel-rust-ui"
+version = "0.1.2"
+edition = "2024"
+publish = false
+
+[features]
+# 诊断构建记录启动阶段；默认候选不包含计时或日志开销。
+startup-trace = []
+
+[dependencies]
+anyhow = "1"
+cpui = "=0.2.0"
+kestrel_core = { path = "../core", default-features = false }
+regex = "1"
+resvg = { version = "=0.45.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading",
+    "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_RemoteDesktop",
+] }
+xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+
+[dev-dependencies]
+cpui-render = "=0.2.0"
+
+[patch.crates-io]
+cpui-render = { path = "../third_party/cpui-render" }
+alacritty_terminal = { path = "../third_party/alacritty_terminal" }
+notify = { path = "../third_party/notify" }

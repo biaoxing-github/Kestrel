@@ -11,6 +11,10 @@
 #ifndef SCINTILLA_H
 #define SCINTILLA_H
 
+/* Kestrel 私有扩展：新建磁盘快照文档，wParam 保留，lParam 为 UTF-16 快照路径。 */
+#define SCI_CREATEDISKDOCUMENT 50001
+#define SCI_ISDISKDOCUMENT 50002
+
 #ifdef __cplusplus
 extern "C" {
 #endif

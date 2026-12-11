@@ -55,3 +55,6 @@ qt_add_executable(kestrel-bench-probe WIN32 tests/BenchProcess.cpp)
 target_link_libraries(kestrel-bench-probe PRIVATE kestrel_app)
 qt_add_executable(kestrel-qt-baseline WIN32 tests/QtBaseline.cpp)
 target_link_libraries(kestrel-qt-baseline PRIVATE Qt6::Widgets)
+# 大文件回归复用真实产品对象，不访问共享剪贴板。
+qt_add_executable(kestrel-largefile-probe WIN32 tests/LargeFileProcess.cpp)
+target_link_libraries(kestrel-largefile-probe PRIVATE kestrel_app)

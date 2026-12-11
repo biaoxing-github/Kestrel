@@ -1,0 +1,407 @@
+{
+  "date": "2026-12-11",
+  "startup": {
+    "welcome": {
+      "Qt": {
+        "n": 40,
+        "readyMs": {
+          "p50": 187.072,
+          "p95": 307.91
+        },
+        "visibleMs": {
+          "p50": 187.072,
+          "p95": 307.91
+        },
+        "geometry": {
+          "2560x1528@144": 40
+        }
+      },
+      "Rust": {
+        "n": 40,
+        "readyMs": {
+          "p50": 100.195,
+          "p95": 140.862
+        },
+        "visibleMs": {
+          "p50": 72.213,
+          "p95": 100.318
+        },
+        "geometry": {
+          "2112x1320@144": 40
+        }
+      },
+      "Winc": {
+        "n": 40,
+        "readyMs": {
+          "p50": 100.636,
+          "p95": 292.506
+        },
+        "visibleMs": {
+          "p50": 100.636,
+          "p95": 292.506
+        },
+        "geometry": {
+          "2112x1320@144": 40
+        }
+      }
+    },
+    "workspace": {
+      "Qt": {
+        "n": 40,
+        "readyMs": {
+          "p50": 236.82,
+          "p95": 431.116
+        },
+        "visibleMs": {
+          "p50": 236.82,
+          "p95": 431.116
+        },
+        "geometry": {
+          "2560x1528@144": 40
+        }
+      },
+      "Rust": {
+        "n": 40,
+        "readyMs": {
+          "p50": 112.277,
+          "p95": 215.153
+        },
+        "visibleMs": {
+          "p50": 82.078,
+          "p95": 107.938
+        },
+        "geometry": {
+          "2112x1320@144": 40
+        }
+      },
+      "Winc": {
+        "n": 40,
+        "readyMs": {
+          "p50": 103.358,
+          "p95": 201.666
+        },
+        "visibleMs": {
+          "p50": 103.358,
+          "p95": 201.666
+        },
+        "geometry": {
+          "2112x1320@144": 40
+        }
+      }
+    }
+  },
+  "memory": {
+    "project": {
+      "Qt": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 85.736,
+          "rootSteadyPrivateMiB": 42.416,
+          "rootPeakWorkingSetMiB": 85.762,
+          "rootPeakPrivateMiB": 42.492,
+          "treeSteadyWorkingSetMiB": 85.736,
+          "treeSteadyPrivateMiB": 42.416,
+          "treePeakWorkingSetMiB": 105.988,
+          "treePeakPrivateMiB": 77.555
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            85.502,
+            86.368
+          ],
+          "rootSteadyPrivateMiB": [
+            41.92,
+            42.904
+          ],
+          "rootPeakWorkingSetMiB": [
+            85.523,
+            86.379
+          ],
+          "rootPeakPrivateMiB": [
+            42.301,
+            42.988
+          ],
+          "treeSteadyWorkingSetMiB": [
+            85.502,
+            86.368
+          ],
+          "treeSteadyPrivateMiB": [
+            41.92,
+            42.904
+          ],
+          "treePeakWorkingSetMiB": [
+            102.723,
+            123.762
+          ],
+          "treePeakPrivateMiB": [
+            77.047,
+            1179.051
+          ]
+        },
+        "medianSampleIntervalMs": 79.448,
+        "childrenObserved": [
+          "conhost.exe",
+          "git.exe",
+          "java.exe"
+        ]
+      },
+      "Rust": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 43.074,
+          "rootSteadyPrivateMiB": 11.105,
+          "rootPeakWorkingSetMiB": 53.707,
+          "rootPeakPrivateMiB": 21.762,
+          "treeSteadyWorkingSetMiB": 43.074,
+          "treeSteadyPrivateMiB": 11.105,
+          "treePeakWorkingSetMiB": 70.488,
+          "treePeakPrivateMiB": 56.668
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            42.996,
+            54.188
+          ],
+          "rootSteadyPrivateMiB": [
+            11.0,
+            22.312
+          ],
+          "rootPeakWorkingSetMiB": [
+            53.629,
+            54.188
+          ],
+          "rootPeakPrivateMiB": [
+            21.656,
+            22.312
+          ],
+          "treeSteadyWorkingSetMiB": [
+            42.996,
+            54.188
+          ],
+          "treeSteadyPrivateMiB": [
+            11.0,
+            22.312
+          ],
+          "treePeakWorkingSetMiB": [
+            70.398,
+            80.309
+          ],
+          "treePeakPrivateMiB": [
+            56.551,
+            90.965
+          ]
+        },
+        "medianSampleIntervalMs": 79.416,
+        "childrenObserved": [
+          "conhost.exe",
+          "git.exe"
+        ]
+      },
+      "Winc": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 46.562,
+          "rootSteadyPrivateMiB": 12.223,
+          "rootPeakWorkingSetMiB": 57.199,
+          "rootPeakPrivateMiB": 22.891,
+          "treeSteadyWorkingSetMiB": 46.562,
+          "treeSteadyPrivateMiB": 12.223,
+          "treePeakWorkingSetMiB": 57.199,
+          "treePeakPrivateMiB": 22.875
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            46.453,
+            46.695
+          ],
+          "rootSteadyPrivateMiB": [
+            12.082,
+            12.402
+          ],
+          "rootPeakWorkingSetMiB": [
+            57.078,
+            57.328
+          ],
+          "rootPeakPrivateMiB": [
+            22.75,
+            23.07
+          ],
+          "treeSteadyWorkingSetMiB": [
+            46.453,
+            46.695
+          ],
+          "treeSteadyPrivateMiB": [
+            12.082,
+            12.402
+          ],
+          "treePeakWorkingSetMiB": [
+            57.078,
+            57.328
+          ],
+          "treePeakPrivateMiB": [
+            22.734,
+            23.055
+          ]
+        },
+        "medianSampleIntervalMs": 80.032,
+        "childrenObserved": []
+      }
+    },
+    "file32": {
+      "Qt": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 87.841,
+          "rootSteadyPrivateMiB": 43.771,
+          "rootPeakWorkingSetMiB": 87.883,
+          "rootPeakPrivateMiB": 44.109,
+          "treeSteadyWorkingSetMiB": 87.841,
+          "treeSteadyPrivateMiB": 43.771,
+          "treePeakWorkingSetMiB": 141.996,
+          "treePeakPrivateMiB": 1216.555
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            87.821,
+            88.132
+          ],
+          "rootSteadyPrivateMiB": [
+            43.728,
+            43.968
+          ],
+          "rootPeakWorkingSetMiB": [
+            87.863,
+            88.18
+          ],
+          "rootPeakPrivateMiB": [
+            43.77,
+            44.297
+          ],
+          "treeSteadyWorkingSetMiB": [
+            87.821,
+            88.132
+          ],
+          "treeSteadyPrivateMiB": [
+            43.728,
+            43.968
+          ],
+          "treePeakWorkingSetMiB": [
+            113.023,
+            146.141
+          ],
+          "treePeakPrivateMiB": [
+            111.68,
+            1217.145
+          ]
+        },
+        "medianSampleIntervalMs": 78.487,
+        "childrenObserved": [
+          "conhost.exe",
+          "git.exe",
+          "java.exe"
+        ]
+      },
+      "Rust": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 43.965,
+          "rootSteadyPrivateMiB": 11.48,
+          "rootPeakWorkingSetMiB": 54.598,
+          "rootPeakPrivateMiB": 22.133,
+          "treeSteadyWorkingSetMiB": 43.965,
+          "treeSteadyPrivateMiB": 11.48,
+          "treePeakWorkingSetMiB": 74.562,
+          "treePeakPrivateMiB": 62.145
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            43.898,
+            44.152
+          ],
+          "rootSteadyPrivateMiB": [
+            11.41,
+            11.641
+          ],
+          "rootPeakWorkingSetMiB": [
+            54.531,
+            54.785
+          ],
+          "rootPeakPrivateMiB": [
+            22.062,
+            22.293
+          ],
+          "treeSteadyWorkingSetMiB": [
+            43.898,
+            44.152
+          ],
+          "treeSteadyPrivateMiB": [
+            11.41,
+            11.641
+          ],
+          "treePeakWorkingSetMiB": [
+            72.207,
+            80.301
+          ],
+          "treePeakPrivateMiB": [
+            57.031,
+            90.836
+          ]
+        },
+        "medianSampleIntervalMs": 81.701,
+        "childrenObserved": [
+          "conhost.exe",
+          "git.exe"
+        ]
+      },
+      "Winc": {
+        "rounds": 5,
+        "medianMiB": {
+          "rootSteadyWorkingSetMiB": 58.348,
+          "rootSteadyPrivateMiB": 23.227,
+          "rootPeakWorkingSetMiB": 58.348,
+          "rootPeakPrivateMiB": 23.227,
+          "treeSteadyWorkingSetMiB": 58.348,
+          "treeSteadyPrivateMiB": 23.227,
+          "treePeakWorkingSetMiB": 58.348,
+          "treePeakPrivateMiB": 23.227
+        },
+        "rangeMiB": {
+          "rootSteadyWorkingSetMiB": [
+            58.215,
+            58.398
+          ],
+          "rootSteadyPrivateMiB": [
+            23.086,
+            23.379
+          ],
+          "rootPeakWorkingSetMiB": [
+            58.215,
+            58.398
+          ],
+          "rootPeakPrivateMiB": [
+            23.086,
+            23.379
+          ],
+          "treeSteadyWorkingSetMiB": [
+            58.215,
+            58.398
+          ],
+          "treeSteadyPrivateMiB": [
+            23.086,
+            23.379
+          ],
+          "treePeakWorkingSetMiB": [
+            58.215,
+            58.398
+          ],
+          "treePeakPrivateMiB": [
+            23.086,
+            23.379
+          ]
+        },
+        "medianSampleIntervalMs": 79.995,
+        "childrenObserved": []
+      }
+    }
+  }
+}
