@@ -119,7 +119,7 @@ fn edits(value: &Value) -> Result<Value> {
     ))
 }
 
-/// 仅输出四种已确认 kind，不开放 resolve/snippet/InsertReplaceEdit。
+/// 服务返回的源码位置在后台统一转换为本地路径。
 pub fn normalize(kind: &str, value: &Value) -> Result<Value> {
     Ok(match kind {
         "completion" => {
@@ -160,7 +160,7 @@ pub fn normalize(kind: &str, value: &Value) -> Result<Value> {
             json!({"incomplete":value["isIncomplete"].as_bool().unwrap_or(false),"items":items})
         }
         "hover" => json!({"md":markdown(&value["contents"]),"range":value["range"]}),
-        "definition" => {
+        "definition" | "implementation" | "references" => {
             let one;
             let items = if value.is_null() {
                 &[][..]
@@ -175,7 +175,7 @@ pub fn normalize(kind: &str, value: &Value) -> Result<Value> {
                 let linked = item.get("targetUri").is_some();
                 let uri = item[if linked { "targetUri" } else { "uri" }]
                     .as_str()
-                    .context("定义缺少 URI")?;
+                    .context("跳转目标缺少 URI")?;
                 let range = &item[if linked { "targetRange" } else { "range" }];
                 result.push(json!({"path":file_path(uri)?,"range":range,"selectionRange":if linked {&item["targetSelectionRange"]} else {range}}));
             }
@@ -189,12 +189,104 @@ pub fn normalize(kind: &str, value: &Value) -> Result<Value> {
 /// JSON-RPC id 和 UI req 分开管理；取消、新版本与新服务实例均使旧响应失效。
 #[derive(Clone)]
 pub struct Pending {
+    pub calls: Option<Box<Calls>>,
     pub session: u64,
     pub server: u64,
     pub req: u64,
     pub doc: u64,
     pub version: i32,
     pub kind: String,
+}
+
+/// 一个位置可能对应多个重载。逐个查询，始终只有一个需要取消的 RPC。
+#[derive(Clone)]
+pub struct Calls {
+    roots: std::collections::VecDeque<Value>,
+    current: Value,
+    incoming: bool,
+    targets: Vec<Value>,
+    external: usize,
+}
+
+pub enum CallStep {
+    Request(&'static str, Value),
+    Done(Value),
+}
+
+impl Pending {
+    /// 原样回传服务的 item（含私有 data），上层定位到调用点，下层定位到方法名。
+    pub fn advance_calls(&mut self, value: &Value) -> Result<CallStep> {
+        let list = if value.is_null() {
+            &[][..]
+        } else {
+            value.as_array().context("无效的调用层级列表")?.as_slice()
+        };
+        if let Some(calls) = self.calls.as_mut() {
+            for row in list {
+                let item = &row[if calls.incoming { "from" } else { "to" }];
+                let uri = item["uri"].as_str().context("调用目标缺少 URI")?;
+                let parsed: lsp_types::Uri = uri.parse()?;
+                if !parsed
+                    .scheme()
+                    .is_some_and(|s| s.as_str().eq_ignore_ascii_case("file"))
+                {
+                    calls.external += 1;
+                    continue;
+                }
+                let path = file_path(uri)?;
+                let name = item["name"].as_str().context("调用目标缺少名称")?;
+                let ranges = if calls.incoming {
+                    row["fromRanges"]
+                        .as_array()
+                        .context("调用位置缺失")?
+                        .as_slice()
+                } else {
+                    &[]
+                };
+                let ranges = if ranges.is_empty() {
+                    std::slice::from_ref(&item["selectionRange"])
+                } else {
+                    ranges
+                };
+                for range in ranges {
+                    let start: lsp_types::Position =
+                        serde_json::from_value(range["start"].clone())?;
+                    calls
+                        .targets
+                        .push(json!({"path":path,"range":{"start":start},
+                        "name":name,"incoming":calls.incoming}));
+                }
+            }
+            if calls.incoming {
+                calls.incoming = false;
+                return Ok(CallStep::Request(
+                    "callHierarchy/outgoingCalls",
+                    calls.current.take(),
+                ));
+            }
+        } else {
+            self.calls = Some(Box::new(Calls {
+                roots: list.iter().cloned().collect(),
+                current: Value::Null,
+                incoming: false,
+                targets: Vec::new(),
+                external: 0,
+            }));
+        }
+        let calls = self.calls.as_mut().expect("已收到调用层级根节点");
+        if let Some(item) = calls.roots.pop_front() {
+            ensure!(
+                item["name"].is_string() && item["uri"].is_string(),
+                "无效的调用层级根节点"
+            );
+            calls.current = item.clone();
+            calls.incoming = true;
+            return Ok(CallStep::Request("callHierarchy/incomingCalls", item));
+        }
+        Ok(CallStep::Done(
+            json!({"items":std::mem::take(&mut calls.targets),"external":calls.external}),
+        ))
+    }
 }
 #[derive(Default)]
 pub struct Requests {
@@ -285,6 +377,39 @@ mod tests {
         );
     }
     #[test]
+    fn hierarchy_preserves_opaque_roots_and_distinct_call_sites() {
+        let mut request = Pending {
+            calls: None,
+            session: 1,
+            server: 2,
+            req: 3,
+            doc: 4,
+            version: 1,
+            kind: "prepareCallHierarchy".into(),
+        };
+        let roots = json!([{"name":"a","uri":"file:///D:/A.java","data":{"id":1}},{"name":"b","uri":"file:///D:/B.java","data":{"id":2}}]);
+        let mut step = request.advance_calls(&roots).unwrap();
+        for root in roots.as_array().unwrap() {
+            assert!(
+                matches!(step, CallStep::Request("callHierarchy/incomingCalls",ref item) if item == root)
+            );
+            let incoming = json!([{"from":{"uri":"file:///D:/Caller.java","name":"load"},
+                "fromRanges":[{"start":{"line":2,"character":7}},{"start":{"line":4,"character":12}}]}]);
+            assert!(
+                matches!(request.advance_calls(&incoming).unwrap(),CallStep::Request("callHierarchy/outgoingCalls",item) if item == *root)
+            );
+            step = request.advance_calls(&Value::Null).unwrap();
+        }
+        let CallStep::Done(result) = step else {
+            panic!("应已处理所有重载")
+        };
+        assert_eq!(result["items"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            result["items"][1]["range"]["start"],
+            json!({"line":4,"character":12})
+        );
+    }
+    #[test]
     fn stale_response_filtering() {
         for (session, server, version, cancel, supersede, accepted) in [
             (1, 2, Some(3), false, false, true),
@@ -297,6 +422,7 @@ mod tests {
         ] {
             let mut requests = Requests::default();
             let pending = Pending {
+                calls: None,
                 session: 1,
                 server: 2,
                 req: 10,

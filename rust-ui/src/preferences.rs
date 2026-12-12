@@ -358,7 +358,7 @@ impl Preferences {
         self.palettes
             .iter()
             .position(|palette| palette.id == id)
-            .expect("内置 Zinc 和 Warm Paper 主题均存在")
+            .expect("内置 Everforest 和 Flexoki Light 主题均存在")
     }
 
     pub fn import(&mut self, path: &Path) -> Result<String> {

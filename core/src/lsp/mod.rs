@@ -360,7 +360,9 @@ impl Manager {
                 "textDocument":{"synchronization":{"dynamicRegistration":false,"didSave":true},
                     "completion":{"dynamicRegistration":false,"completionItem":{"snippetSupport":false,"insertReplaceSupport":false,"documentationFormat":["markdown","plaintext"]}},
                     "hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},
-                    "definition":{"dynamicRegistration":false,"linkSupport":true},"formatting":{"dynamicRegistration":false},
+                    "definition":{"dynamicRegistration":false,"linkSupport":true},
+                    "references":{"dynamicRegistration":false},"callHierarchy":{"dynamicRegistration":false},
+                    "implementation":{"dynamicRegistration":false,"linkSupport":true},"formatting":{"dynamicRegistration":false},
                     "publishDiagnostics":{"versionSupport":true}}}}}))?;
         self.status(&service, "starting", "");
         self.services.insert(key.clone(), service);
@@ -457,6 +459,7 @@ impl Manager {
             {
                 self.reply_error(
                     Pending {
+                        calls: None,
                         session,
                         server: service.generation,
                         req,
@@ -507,12 +510,16 @@ impl Manager {
             "completion" => "completionProvider",
             "hover" => "hoverProvider",
             "definition" => "definitionProvider",
+            "implementation" => "implementationProvider",
+            "references" => "referencesProvider",
+            "prepareCallHierarchy" => "callHierarchyProvider",
             "formatting" => "documentFormattingProvider",
             _ => bail!("未支持的LSP kind"),
         };
         if service.capabilities[capability].is_null() || service.capabilities[capability] == false {
             self.reply_error(
                 Pending {
+                    calls: None,
                     session,
                     server: service.generation,
                     req,
@@ -531,7 +538,9 @@ impl Manager {
             parameters["options"] = params;
         } else {
             parameters["position"] = json!({"line":params["line"],"character":params["character"]});
-            if kind == "completion" {
+            if kind == "references" {
+                parameters["context"] = json!({"includeDeclaration":false});
+            } else if kind == "completion" {
                 parameters["context"] =
                     json!({"triggerKind":params["triggerKind"].as_u64().unwrap_or(1)});
                 if let Some(character) = params.get("triggerCharacter") {
@@ -543,6 +552,7 @@ impl Manager {
         if let Some(old) = service.requests.insert(
             id,
             Pending {
+                calls: None,
                 session,
                 server: service.generation,
                 req,
@@ -721,13 +731,27 @@ impl Manager {
             Self::notify(service, "exit", Value::Null)?;
         } else {
             let version = service.requests_version(id, &self.documents);
-            if let Some(pending) =
+            if let Some(mut pending) =
                 service
                     .requests
                     .take(id, self.session, service.generation, version)
             {
                 let result = if message["error"].is_null() {
-                    protocol::normalize(&pending.kind, &message["result"])
+                    if pending.kind == "prepareCallHierarchy" {
+                        match pending.advance_calls(&message["result"]) {
+                            Ok(protocol::CallStep::Request(method, item)) => {
+                                // 每一段都换用新 RPC id，仍由同一个前端请求负责取消和版本校验。
+                                let id = self.id();
+                                service.requests.insert(id, pending);
+                                return service.transport.send(json!({"jsonrpc":"2.0","id":id,
+                                    "method":method,"params":{"item":item}}));
+                            }
+                            Ok(protocol::CallStep::Done(targets)) => Ok(targets),
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        protocol::normalize(&pending.kind, &message["result"])
+                    }
                 } else {
                     Ok(Value::Null)
                 };
@@ -1087,6 +1111,7 @@ impl Manager {
                             {
                                 manager.reply_error(
                                     Pending {
+                                        calls: None,
                                         session,
                                         req,
                                         doc,
@@ -1110,6 +1135,7 @@ impl Manager {
                     {
                         self.reply_error(
                             Pending {
+                                calls: None,
                                 session,
                                 req,
                                 doc,

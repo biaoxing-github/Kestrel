@@ -23,7 +23,10 @@ while headers := requests.readline():
         continue
     result = None
     if method == "initialize":
-        result = {"capabilities": {"textDocumentSync": 1, "definitionProvider": True}}
+        result = {"capabilities": {"textDocumentSync": 1, "definitionProvider": True,
+                                   "implementationProvider": True}}
+    elif method == "textDocument/implementation":
+        result = {"uri": Path(sys.argv[1]).as_uri(), "range": location(1, 3, 8)}
     elif method == "textDocument/definition":
         result = [
             {"uri": Path(sys.argv[1]).as_uri(), "range": location(1, 3, 8)},

@@ -1,9 +1,9 @@
-Kestrel v0.1.4 · Rust Windows x64 · 第三方组件与许可
+Kestrel v0.1.7 · Rust Windows x64 · 第三方组件与许可
 锁定依赖见 rust-ui/Cargo.lock，组件声明取自 Cargo 包和对应上游源码。
-许可原文按组件版本归档。nucleo-matcher（MPL-2.0）原始源码随 v0.1.4 Release 提供。
+许可原文按组件版本归档。nucleo-matcher（MPL-2.0）原始源码随 v0.1.7 Release 提供。
 CPUI 渲染层源自 Winc；Kestrel 修改后的 cpui-render、Scintilla、Lexilla、Alacritty Terminal 和 notify 随版本源码提供。
 MSVC 应用本地 VC143 运行库由 Build Tools 的可再分发目录提供。
-图标使用 Lucide/Feather；主题保留原有来源。
+图标使用 Lucide/Feather；主题来源见文末。
 
 accesskit-0.25.2  MIT OR Apache-2.0  https://github.com/AccessKit/accesskit
 accesskit_consumer-0.39.3  MIT OR Apache-2.0  https://github.com/AccessKit/accesskit
@@ -223,3 +223,31 @@ zerovec-0.11.9  Unicode-3.0  https://github.com/unicode-org/icu4x
 zerovec-derive-0.11.7  Unicode-3.0  https://github.com/unicode-org/icu4x
 zip-9.9.0  MIT  https://github.com/zip-rs/zip2
 zmij-1.0.23  MIT  https://github.com/dtolnay/zmij
+
+内置主题配色（Kestrel 适配）
+Everforest — sainnhe · https://github.com/sainnhe/everforest-vscode
+Flexoki Light — Steph Ango · https://github.com/kepano/flexoki
+Vesper — Rauno Freiberg · https://github.com/raunofreiberg/vesper （配色灵感）
+
+Everforest / Flexoki — MIT License
+
+Copyright (c) 2020 sainnhe
+Copyright (c) 2023 Steph Ango
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

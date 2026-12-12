@@ -33,8 +33,10 @@ use std::{
 use windows_sys::Win32::Foundation::HWND;
 
 mod branches;
+mod navigation;
 pub(crate) use branches::BranchLine;
 use branches::BranchPicker;
+use navigation::{History, Travel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -176,6 +178,8 @@ pub(crate) struct Jump {
     pub column: usize,
     pub length: usize,
     pub utf8: bool,
+    /// 文件成功加载、定位后才提交历史，取消大文件确认时不留空记录。
+    pub travel: Option<Travel>,
 }
 
 /// 执行前用新列表核对用户刚选中的任务，不能用已失效的内存快照执行。
@@ -193,6 +197,7 @@ struct LspRequest {
 }
 
 pub(crate) struct Definition {
+    pub title: String,
     pub path: PathBuf,
     pub jump: Jump,
 }
@@ -280,6 +285,8 @@ pub(crate) struct Workbench {
     pub completions: Vec<Value>,
     pub completion_target: Option<(u64, i32, usize)>,
     pub definitions: Vec<Definition>,
+    pub target_prompt: &'static str,
+    history: History,
     pub find: Find,
     pub palette_query: String,
     /// 主题卡片对齐标题栏按钮的实际右缘。
@@ -321,6 +328,8 @@ pub(crate) struct Workbench {
     watch_config: String,
     git_gen: u64,
     diff_gen: u64,
+    /// 跨文件连续阅读时只为最终停留的标签计算 Git 行标记。
+    navigation_diff_at: Option<Instant>,
     tasks_gen: u64,
     task_file: String,
     task_intent: Option<TaskIntent>,
@@ -422,6 +431,8 @@ impl Workbench {
             completions: Vec::new(),
             completion_target: None,
             definitions: Vec::new(),
+            target_prompt: "选择定义",
+            history: History::default(),
             find: Find::default(),
             palette_query: String::new(),
             theme_anchor: cpui::Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -457,6 +468,7 @@ impl Workbench {
             watch_config: String::new(),
             git_gen: 0,
             diff_gen: 0,
+            navigation_diff_at: None,
             tasks_gen: 0,
             task_file: String::new(),
             task_intent: None,
@@ -658,6 +670,8 @@ impl Workbench {
         self.task_intent = None;
         self.requests.clear();
         self.definitions.clear();
+        self.history = History::default();
+        self.navigation_diff_at = None;
         self.lsp_status.clear();
         self.lsp_toast = None;
         self.lsp_pending.clear();
@@ -721,12 +735,13 @@ impl Workbench {
     }
 
     fn configure(&self) {
-        self.service().lsp.send(Lsp::Configure(
-            self.epoch,
-            self.root_text(),
-            self.prefs.values["lsp"].clone(),
-            true,
-        ));
+        let mut settings = self.prefs.values["lsp"].clone();
+        let (instance, workspace) = self.instance.lsp_keys();
+        settings["instanceKey"] = instance.into();
+        settings["workspaceKey"] = workspace.into();
+        self.service()
+            .lsp
+            .send(Lsp::Configure(self.epoch, self.root_text(), settings, true));
     }
 
     fn configure_tasks(&self) {
@@ -766,6 +781,16 @@ impl Workbench {
     }
 
     fn open_file_inner(&mut self, path: PathBuf, jump: Option<Jump>) -> Result<()> {
+        // 导航命中已加载标签时保留未保存的正文，不访问磁盘。
+        if jump.as_ref().is_some_and(|j| j.travel.is_some())
+            && let Some(tab) = self
+                .tabs
+                .iter()
+                .find(|t| t.path == path && t.editor.is_some())
+        {
+            self.activate(tab.id, jump);
+            return Ok(());
+        }
         let path = real_path(&path).with_context(|| format!("打开 {} 失败", path.display()))?;
         ensure!(path.is_file(), "不是普通文件：{}", path.display());
         if let Some(id) = self.tabs.iter().find(|doc| doc.path == path).map(|t| t.id) {
@@ -795,9 +820,16 @@ impl Workbench {
     }
 
     pub fn activate(&mut self, id: u64, jump: Option<Jump>) {
+        let mut viewport = None;
         if self.active != Some(id) {
+            self.cancel_navigation();
             self.editor_background = None;
             if let Some(editor) = self.active_mut().and_then(|doc| doc.editor.as_mut()) {
+                if jump.as_ref().is_some_and(|j| j.travel.is_some()) {
+                    viewport = editor
+                        .navigation_bounds()
+                        .map(|bounds| (bounds, editor.focused()));
+                }
                 editor.hide();
             }
             self.active = Some(id);
@@ -812,10 +844,29 @@ impl Workbench {
                 self.reveal_tree = true;
             }
             self.refresh_find();
-            self.refresh_diff();
+            if jump.as_ref().is_some_and(|j| j.travel.is_some()) {
+                self.navigation_diff_at = Some(Instant::now() + Duration::from_millis(150));
+                self.service().waker.wake();
+            } else {
+                self.refresh_diff();
+            }
             self.checkpoint();
         }
         self.pending_jump = jump.map(|j| (id, j));
+        // 已打开的目标直接定位并提交历史，下一条命令即使同帧到达也能读到新的栈顶。
+        if self.pending_jump.is_some()
+            && let Some(index) = self.index(id)
+            && self.tabs[index].editor.is_some()
+        {
+            self.apply_jump(index);
+            if let Some((bounds, focused)) = viewport {
+                self.tabs[index]
+                    .editor
+                    .as_mut()
+                    .unwrap()
+                    .resume_navigation(bounds, focused);
+            }
+        }
         self.focus_editor = true;
     }
 
@@ -844,11 +895,18 @@ impl Workbench {
                 return;
             }
         }
+        self.apply_jump(index);
+    }
+
+    fn apply_jump(&mut self, index: usize) {
         if let Some((target, jump)) = self.pending_jump.take()
-            && target == id
+            && target == self.tabs[index].id
         {
             let editor = self.tabs[index].editor.as_mut().unwrap();
             editor.select_hit(jump.line, jump.column, jump.length, jump.utf8);
+            if let Some(travel) = jump.travel {
+                self.history.finish(travel, editor);
+            }
         }
     }
 
@@ -932,7 +990,7 @@ impl Workbench {
             waker,
             self.bindings
                 .iter()
-                .filter_map(|(_, _, chord)| *chord)
+                .filter_map(|&(cmd, _, chord)| chord.map(|key| (key, cmd)))
                 .collect(),
         )?;
         startup_mark!("editor control created");
@@ -1018,6 +1076,9 @@ impl Workbench {
     }
 
     pub fn close_overlay(&mut self) {
+        if self.overlay == Overlay::Definitions {
+            self.definitions.clear();
+        }
         if self.overlay == Overlay::Branches {
             self.branches = BranchPicker::default();
         }
@@ -1210,9 +1271,11 @@ impl Workbench {
             }
             Switch::Reload(id) => self.reload(id, Reload::Ask),
             Switch::Exit => {
+                // 文档和外部请求均已确认，会话记录损坏不应阻止退出。
                 let persisted = self.persist();
                 self.result(persisted);
                 self.pending_close = true;
+                self.instance.hide_for_exit();
                 Ok(())
             }
         };
@@ -1225,6 +1288,7 @@ impl Workbench {
     }
 
     fn remove_tab(&mut self, id: u64) {
+        self.history.cache.clear();
         let Some(index) = self.index(id) else {
             return;
         };
@@ -1318,6 +1382,7 @@ impl Workbench {
             (was_plain, plain, tab.language)
         };
         if was_plain != plain || changed {
+            self.history.cache.clear();
             self.tabs[index].editor.as_ref().unwrap().set_language(lang);
         }
         if changed {
@@ -1475,6 +1540,7 @@ impl Workbench {
             tab.language = language;
             tab.version = version;
             tab.sync_at = None;
+            self.history.cache.clear();
             tab.backup_at = None;
             tab.disk_snapshot = disk_snapshot;
         }
@@ -1596,6 +1662,9 @@ impl Workbench {
             || changed.iter().any(|c| {
                 c["ignored"] != true && !within(Path::new(strv(&c["path"])), &self.prefs.directory)
             });
+        if project_changed {
+            self.history.cache.clear();
+        }
         let mut reload = Vec::new();
         for tab in &mut self.tabs {
             if affects(&tab.path) {
@@ -1715,6 +1784,7 @@ impl Workbench {
             self.commit_backup(snapshot)?;
         }
         let tab = &mut self.tabs[index];
+        self.history.cache.clear();
         tab.path = destination;
         let id = tab.id;
         tab.language = if tab.plain {
@@ -1867,6 +1937,13 @@ impl Workbench {
         }
         let now = Instant::now();
         let mut delay = self.save_state_at.filter(|t| *t > now).map(|t| t - now);
+        if let Some(at) = self.navigation_diff_at {
+            if at <= now {
+                self.refresh_diff();
+            } else {
+                delay = Some(delay.map_or(at - now, |d| d.min(at - now)));
+            }
+        }
         if let Some(at) = self.branches.refresh_at {
             if at <= now {
                 self.branches.refresh_at = None;
@@ -1945,7 +2022,7 @@ impl Workbench {
             let shortcuts = self
                 .bindings
                 .iter()
-                .filter_map(|(_, _, chord)| *chord)
+                .filter_map(|&(cmd, _, chord)| chord.map(|key| (key, cmd)))
                 .collect::<Vec<_>>();
             let theme = self.prefs.palettes[self.prefs.theme].clone();
             for t in &mut self.tabs {
@@ -1988,6 +2065,7 @@ impl Workbench {
     pub fn notices(&mut self) -> Vec<Cmd> {
         let mut input = Vec::new();
         let mut hover = None;
+        let mut navigation = None;
         let mut clean = Vec::new();
         let mut diagnostics_changed = false;
         for i in 0..self.tabs.len() {
@@ -2008,6 +2086,7 @@ impl Workbench {
                         bytes,
                     } => {
                         tab.version += 1;
+                        self.history.cache.clear();
                         if !tab.plain {
                             edits.push(Lsp::TextEdit(tab.id, tab.version, start, removed, bytes));
                         }
@@ -2016,17 +2095,14 @@ impl Workbench {
                         // 输入停止后再采集正文；持续编辑不在 UI 线程反复复制。
                         tab.backup_at = Some(now + Duration::from_millis(750));
                     }
-                    Notice::Key(chord) if active => {
-                        if let Some((cmd, _, _)) = self.bindings.iter().find(|(_, _, native)| {
-                            native.is_some_and(|key| {
-                                key.vk == chord.vk
-                                    && key.ctrl == chord.ctrl
-                                    && key.shift == chord.shift
-                                    && key.alt == chord.alt
-                            })
-                        }) {
-                            input.push(*cmd);
-                        }
+                    // 历史属于窗口。连按时下一条消息可能已投递到刚隐藏的旧编辑器。
+                    Notice::Key(cmd)
+                        if active || matches!(cmd, Cmd::NavigateBack | Cmd::NavigateForward) =>
+                    {
+                        input.push(cmd)
+                    }
+                    Notice::Navigate(point, kind) if active && self.overlay == Overlay::None => {
+                        navigation = Some((point, kind));
                     }
                     Notice::Hover(point) if active && self.overlay == Overlay::None => {
                         hover = Some(point)
@@ -2053,13 +2129,16 @@ impl Workbench {
             let result = self.remove_backup(&path);
             self.result(result);
         }
-        if let Some(point) = hover {
+        if let Some((point, kind)) = navigation {
+            self.lsp_request(kind, Some(point), false);
+        } else if let Some(point) = hover {
             self.lsp_request("hover", Some(point), false);
         }
         input
     }
 
     pub fn settings_changed(&mut self) {
+        self.history.cache.clear();
         self.settings_due = true;
         self.configure();
         self.configure_tasks();
@@ -2414,6 +2493,7 @@ impl Workbench {
     }
 
     pub fn refresh_diff(&mut self) {
+        self.navigation_diff_at = None;
         let Some(tab) = self
             .active()
             .filter(|tab| !tab.plain && tab.editor.is_some())
@@ -2642,28 +2722,49 @@ impl Workbench {
     }
 
     pub fn lsp_request(&mut self, kind: &str, point: Option<usize>, save_after: bool) {
-        let Some(tab) = self.active().filter(|tab| tab.language != "plaintext") else {
+        let Some(tab) = self.active() else {
             return;
         };
+        if tab.language == "plaintext" {
+            if navigation::is_navigation(kind) {
+                self.message("当前文件未启用语言服务，无法跳转");
+            }
+            return;
+        }
         let Some(view) = &tab.editor else {
             return;
         };
         if kind == "formatting" && view.readonly() {
             return;
         }
-        if self
-            .lsp_status
-            .get(tab.language)
-            .is_none_or(|v| v["state"] != "ready")
-        {
+        let status = self.lsp_status.get(tab.language);
+        let state = status.map(|v| strv(&v["state"]));
+        // Open 已先入队；显式跳转交给后台在 didOpen 后执行，不丢掉冷启动的第一次点击。
+        let queue_jump =
+            navigation::is_navigation(kind) && matches!(state, None | Some("starting"));
+        if state != Some("ready") && !queue_jump {
             if save_after {
                 self.message("格式化保存失败：语言服务尚未就绪，未写入文件");
             } else if kind != "hover" {
-                self.message("语言服务尚未就绪");
+                self.message(
+                    status
+                        .map(|v| strv(&v["message"]))
+                        .filter(|msg| !msg.is_empty())
+                        .unwrap_or("语言服务尚未就绪")
+                        .to_owned(),
+                );
             }
             return;
         }
         let caret = point.unwrap_or_else(|| view.caret());
+        if matches!(kind, "definition" | "implementation")
+            && let Some(hit) = self.history.lookup(tab.id, view, caret, kind)
+        {
+            self.cancel_navigation();
+            self.history.origin = caret;
+            self.follow_symbol(hit.0, hit.1);
+            return;
+        }
         let params = if kind == "formatting" {
             json!({"tabSize":self.prefs.values["editor.tabSize"],"insertSpaces":self.prefs.values["editor.insertSpaces"]})
         } else {
@@ -2680,7 +2781,11 @@ impl Workbench {
         if let Some(old) = self
             .requests
             .iter()
-            .find(|(_, v)| v.doc == doc && v.kind == kind)
+            .find(|(_, v)| {
+                v.doc == doc
+                    && (v.kind == kind
+                        || (navigation::is_navigation(kind) && navigation::is_navigation(&v.kind)))
+            })
             .map(|(&id, _)| id)
         {
             self.service().lsp.send(Lsp::Cancel(self.epoch, old));
@@ -2803,39 +2908,12 @@ impl Workbench {
                     self.show_overlay(Overlay::Completion);
                 }
             }
-            "definition" => {
-                let mut targets: Vec<_> = rows(result)
-                    .iter()
-                    .map(|target| {
-                        let selection = &target["selectionRange"];
-                        let range = if selection.as_object().is_some_and(|r| !r.is_empty()) {
-                            selection
-                        } else {
-                            &target["range"]
-                        };
-                        let start = &range["start"];
-                        Definition {
-                            path: PathBuf::from(target["path"].as_str().expect("定义路径已归一化")),
-                            jump: Jump {
-                                line: num(&start["line"]),
-                                column: num(&start["character"]),
-                                length: 0,
-                                utf8: false,
-                            },
-                        }
-                    })
-                    .collect();
-                match targets.len() {
-                    0 => self.message("未找到定义"),
-                    1 => {
-                        let target = targets.pop().expect("唯一目标");
-                        self.open_file(target.path, Some(target.jump));
-                    }
-                    _ => {
-                        self.definitions = targets;
-                        self.show_overlay(Overlay::Definitions);
-                    }
-                }
+            action
+                if navigation::is_navigation(action)
+                    && self.overlay == Overlay::None
+                    && self.prompt.is_none() =>
+            {
+                self.show_targets(action, at, result);
             }
             "formatting" => {
                 let edits: Option<Vec<_>> = rows(result)
@@ -3274,11 +3352,12 @@ impl Workbench {
                     }
                 }
                 if fresh {
+                    self.history.cache.clear();
                     self.update_lsp_toast(&value);
                     if self
                         .active()
                         .is_some_and(|tab| tab.language == strv(&value["language"]))
-                        && value["state"] == "missing"
+                        && matches!(strv(&value["state"]), "missing" | "error")
                     {
                         self.message(strv(&value["message"]));
                     }
@@ -3429,7 +3508,20 @@ impl App for Workbench {
         }
         // 同时到达的原生编辑先更新版本，旧语言服务响应不能应用到新正文。
         let commands = self.notices();
-        self.native_commands.extend(commands);
+        // 原生历史导航无需等待下一次工作台绘制；有更早的命令或尚未加载的文档时保持原顺序。
+        for cmd in commands {
+            if matches!(cmd, Cmd::NavigateBack | Cmd::NavigateForward)
+                && self.native_commands.is_empty()
+                && self.pending_jump.is_none()
+                && self.overlay == Overlay::None
+                && self.prompt.is_none()
+                && self.file_dialog.is_none()
+            {
+                self.navigate_history(cmd == Cmd::NavigateForward);
+            } else {
+                self.native_commands.push(cmd);
+            }
+        }
         for event in self.service().events.drain() {
             self.event(event);
         }

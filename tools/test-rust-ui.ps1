@@ -124,8 +124,11 @@ function Read-ProbeText([string]$Path) {
     $bytes = Read-ProbeFile $Path
     if ($null -ne $bytes) { $utf8.GetString($bytes) }
 }
-function Close-App {
+function Close-App([switch]$CheckVisibility) {
     [void][CompareWindow]::PostMessage($script:window,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+    if ($CheckVisibility) {
+        [void](Wait-Comparison { ![CompareWindow]::IsWindowVisible($script:window) } '主窗口应先消失，不等待 Java 语言服务退出' 350)
+    }
     Assert-Case ($script:process.WaitForExit(4000)) '干净退出超时'
     Assert-Case ($script:process.ExitCode -eq 0) "程序退出码 $($script:process.ExitCode)"
 }
@@ -145,6 +148,16 @@ function Click-Control([IntPtr]$Handle,[int]$X,[int]$Y) {
     [void][CompareWindow]::SendMessage($Handle,0x200,[IntPtr]::Zero,$coords)
     [void][CompareWindow]::SendMessage($Handle,0x201,[IntPtr]1,$coords)
     [void][CompareWindow]::SendMessage($Handle,0x202,[IntPtr]::Zero,$coords)
+}
+function Invoke-DefinitionClick([IntPtr]$Ed,[int]$Byte) {
+    # 从正文位置反算客户区设备像素，不能依赖显示缩放或固定字符宽度。
+    $x = (Sci $Ed 2164 0 $Byte) + 2
+    $y = (Sci $Ed 2165 0 $Byte) + 4
+    $point = [CompareWindow]::ClientPoint($x,$y).ToInt32()
+    $hit = Sci $Ed 2562 $x $y
+    Assert-Case ($hit -eq $Byte) "坐标换算错误：$Byte -> $hit"
+    [void](Sci $Ed 0x201 9 $point)
+    [void](Sci $Ed 0x202 8 $point)
 }
 function Assert-SolidGutter([IntPtr]$Ed,[int]$Left,[int]$Width,[int]$Y,[int]$H,[string]$Hex,[string]$Name) {
     # 直接抓编辑器子窗口，避免主窗缩放前后的坐标与截图不一致。
@@ -322,7 +335,7 @@ try {
             $foldWidth = Sci $ed 2243 2
             Assert-Case ($gitWidth -gt 0 -and $foldWidth -gt 0) '编辑器侧栏被隐藏'
             # 两行纯文本没有折叠/差异标记，检查两条侧栏全高，包括正文下方。
-            Assert-SolidGutter $ed (Sci $ed 2243 0) ($gitWidth+$foldWidth) 0 0 '#faf8f3' "Warm-Paper-plain-$($size[0])"
+            Assert-SolidGutter $ed (Sci $ed 2243 0) ($gitWidth+$foldWidth) 0 0 '#fffcf0' "Flexoki-Light-plain-$($size[0])"
         }
         Close-App
         [IO.File]::WriteAllText("$script:profile/settings.json",'{"ui.theme":"shadcn-zinc"}',$utf8)
@@ -341,7 +354,7 @@ try {
             Invoke-Ui '不再提示'
             [void](Wait-Comparison { if (!(Find-Ui '缺少 C/C++ 语言服务（clangd）' Text)) {$true} } '提示卡片已关闭')
         }
-        Assert-SolidGutter $ed ($left+2) ($width-4) $lineHeight ($lineHeight*3-1) '#0c0c0f' 'Zinc'
+        Assert-SolidGutter $ed ($left+2) ($width-4) $lineHeight ($lineHeight*3-1) '#2d353b' 'Everforest'
         $x = [int]($left+$width/2)
         $y = [int]((Sci $ed 2165 0 (Sci $ed 2167 $line))+$lineHeight/2)
         Click-Control $ed $x $y
@@ -350,8 +363,8 @@ try {
         [void](Wait-Comparison { if ((Sci $ed 2230 $line) -eq 1 -and (Sci $ed 2228 ($line+1)) -eq 1) {$true} } '同一命中区恢复折叠行')
         Assert-Case ([CompareWindow]::EditorText($ed) -ceq $original) '折叠改变了文档内容'
         Invoke-Ui '切换亮色 / 深色'
-        [void](Wait-Comparison { if ((Sci $ed 2482 33) -eq 0xf3f8fa) {$true} } '切换到 Qt 同款 Warm Paper 色板')
-        Assert-SolidGutter $ed ($left+2) ($width-4) $lineHeight ($lineHeight*3-1) '#faf8f3' 'Warm-Paper'
+        [void](Wait-Comparison { if ((Sci $ed 2482 33) -eq 0xf0fcff) {$true} } '切换到 Qt 同款 Flexoki Light 色板')
+        Assert-SolidGutter $ed ($left+2) ($width-4) $lineHeight ($lineHeight*3-1) '#fffcf0' 'Flexoki-Light'
         Close-App
     }
 
@@ -646,8 +659,38 @@ try {
         $file = Join-Path $dir 'find.txt'
         $original = "alpha 正文`nalpha 末尾`n"
         [IO.File]::WriteAllText($file,$original,$utf8)
+        # 在隔离桌面用单键走原生快捷键路由，不模拟全局 Ctrl 或占用剪贴板。
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{"keybindings":{"editor.goToDefinition":"","editor.find":"F12"}}',$utf8)
         Open-App $file
         $ed = Editor
+        function Press-Find {
+            [void][CompareWindow]::PostMessage($ed,0x100,[IntPtr]123,[IntPtr]0x00580001)
+            [void][CompareWindow]::PostMessage($ed,0x101,[IntPtr]123,[IntPtr]0xc0580001)
+        }
+        function Wait-Query([string]$Expected) {
+            [void](Wait-Comparison {
+                $q = Find-Ui '查找内容' Edit
+                if ($q -and [CompareWindow]::Focused($script:window) -eq $script:window -and
+                    $q.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected) { $true }
+            } "查找框获得输入焦点，内容为「$Expected」")
+        }
+        Click-Control $ed 150 12
+        [void](Sci $ed 2160 12 6)
+        Press-Find
+        Wait-Query '正文'
+        [void](Screen 'find-selection')
+        # 回到正文后再次查找；无选区沿用查找词，输入直接覆盖而不改正文。
+        Click-Control $ed 150 12
+        [void](Sci $ed 2160 0 0)
+        Press-Find
+        Wait-Query '正文'
+        $focus = [CompareWindow]::Focused($script:window)
+        [void][CompareWindow]::PostMessage($focus,0x100,[IntPtr]88,[IntPtr]0x002d0001)
+        Wait-Query 'x'
+        [void][CompareWindow]::PostMessage($focus,0x101,[IntPtr]88,[IntPtr]0xc02d0001)
+        Assert-Case ([CompareWindow]::EditorText($ed) -ceq $original) '查找输入误改了正文'
+        Invoke-Ui '关闭查找'
+        [void](Wait-Comparison { [CompareWindow]::Focused($script:window) -eq $ed } '关闭查找后焦点回到正文')
         $before = Client-Origin $ed
         $size = Get-ComparisonGeometry $ed
         Invoke-CommandFromPalette '文件内替换'
@@ -997,8 +1040,8 @@ try {
             if ($saved.theme -and $saved.theme -ne 'shadcn-zinc') {$true}
         } '主题状态已写回')
         $selected = Read-ProbeText "$script:profile\state.json" | ConvertFrom-Json
-        Assert-Case ($selected.theme -eq 'shadcn-paper') '首次切换亮色没有使用 Qt 默认的 Warm Paper'
-        Invoke-Ui 'shadcn Warm Paper'
+        Assert-Case ($selected.theme -eq 'shadcn-paper') '首次切换亮色没有使用 Qt 默认的 Flexoki Light'
+        Invoke-Ui 'Flexoki Light'
         [void](Wait-Ui '亮色主题 · LIGHT' Text)
         [void](Wait-Ui '深色主题 · DARK' Text)
         [void](Wait-Ui '导入 VS Code .json 主题' Button)
@@ -1151,6 +1194,13 @@ Path(__file__).with_name("finished.txt").write_text("not stopped", encoding="utf
             if ($ed -ne [IntPtr]::Zero -and (Find-Ui '第二个.go' TabItem) -and
                 [CompareWindow]::EditorText($ed) -ceq $text -and (Sci $ed 2008) -eq $utf8.GetByteCount("package main`n// 😀 ")) {$true}
         } '打开选中的文件，并按 UTF-16 选区定位到非 BMP 字符后的标识符')
+        Invoke-CommandFromPalette '跳转到实现'
+        [void](Wait-Comparison {
+            $ed = [CompareWindow]::Child($script:window,'Scintilla')
+            if ($ed -ne [IntPtr]::Zero -and (Find-Ui 'first.go' TabItem) -and
+                [CompareWindow]::EditorText($ed) -ceq "package main`n// first`n" -and
+                (Sci $ed 2008) -eq $utf8.GetByteCount("package main`n// ")) {$true}
+        } '实现请求到达独立的目标位置')
         Close-App
     }
 
@@ -1159,7 +1209,7 @@ Path(__file__).with_name("finished.txt").write_text("not stopped", encoding="utf
         $gopls = (Get-Command gopls.exe -ErrorAction Stop).Source
         $file = Join-Path $dir 'main.go'
         [IO.File]::WriteAllText((Join-Path $dir 'go.mod'),"module example.com/kestrel-ui-check"+[char]10+[char]10+"go 1.22"+[char]10,$utf8)
-        $goSource = 'package main'+[char]10+'func answer( ){ }'+[char]10+'func main(){answer()}'+[char]10
+        $goSource = 'package main'+[char]10+'func main(){ /* 😀中文 */ answer()}'+[char]10+("// 占位行`n"*80)+'func answer( ){ }'+[char]10
         [IO.File]::WriteAllText($file,$goSource,$utf8)
         $json = @{'editor.formatOnSave'=$true;lsp=@{go=@{command=@($gopls,'-rpc.trace','-logfile',"$script:profile\gopls.log")}}} | ConvertTo-Json -Depth 5
         [IO.File]::WriteAllText("$script:profile\settings.json",$json,$utf8)
@@ -1171,14 +1221,28 @@ Path(__file__).with_name("finished.txt").write_text("not stopped", encoding="utf
             if ([CompareWindow]::EditorText($ed) -match 'func answer\(\) \{\s*\}' -and (Sci $ed 2159) -ne 0) {$true}
         } '真实 gopls 格式化回写')
         $text = [CompareWindow]::EditorText($ed)
-        $pos = $text.LastIndexOf('answer',[StringComparison]::Ordinal)
-        [void](Sci $ed 2160 $pos $pos)
-        Invoke-CommandFromPalette '跳转到定义'
+        $pos = $utf8.GetByteCount($text.Substring(0,$text.IndexOf('answer',[StringComparison]::Ordinal)))
+        $target = $utf8.GetByteCount($text.Substring(0,$text.LastIndexOf('answer',[StringComparison]::Ordinal)))
+        [void](Sci $ed 2613 0)
+        Invoke-DefinitionClick $ed ($pos+2)
         [void](Wait-Comparison {
-            if ((Sci $ed 2008) -eq $text.IndexOf('answer',[StringComparison]::Ordinal)) {$true}
-        } '真实 gopls 定义跳转')
+            $y = Sci $ed 2165 0 $target
+            if ((Sci $ed 2008) -eq $target -and $y -ge 0 -and $y+(Sci $ed 2279) -le (Get-ComparisonGeometry $ed).height) {$true}
+        } '真实 gopls Ctrl 单击跳转到定义')
+        # 等配置实际重应用，确认重算行距没有把刚跳到的文末目标推到视口外。
+        $changed = $json | ConvertFrom-Json -AsHashtable
+        $changed['editor.tabSize'] = 7
+        [IO.File]::WriteAllText("$script:profile\settings.json",($changed | ConvertTo-Json -Depth 6),$utf8)
+        [void](Wait-Comparison {if ((Sci $ed 2121) -eq 7) {$true}} '语言服务场景应用新缩进设置')
+        $y = Sci $ed 2165 0 $target
+        Assert-Case ($y -ge 0 -and $y+(Sci $ed 2279) -le (Get-ComparisonGeometry $ed).height) '刷新样式后定义离开视口'
+        Invoke-CommandFromPalette '返回上一位置'
+        [void](Wait-Comparison {if ((Sci $ed 2008) -eq $pos+2) {$true}} '返回中文和非 BMP 字符后的点击点')
+        Invoke-CommandFromPalette '前进到下一位置'
+        [void](Wait-Comparison {if ((Sci $ed 2008) -eq $target) {$true}} '前进到定义')
         Screen 'gopls'
-        [void](Sci $ed 2160 ($text.Length-1) ($text.Length-1))
+        $end = $utf8.GetByteCount($text)-1
+        [void](Sci $ed 2160 $end $end)
         Char $ed '  '
         Assert-Case ([CompareWindow]::EditorText($ed) -cne $text) '未制造未格式化改动'
         Invoke-CommandFromPalette '保存'
@@ -1208,6 +1272,80 @@ Path(__file__).with_name("finished.txt").write_text("not stopped", encoding="utf
         [void](Wait-Comparison {if ((Sci $ed 2159) -eq 0) {$true}} '改正后文档为已保存状态')
         Close-App
     }
+
+    Run-Case 'java-definition' {
+        param($dir)
+        # 复用本机固定版本，隔离 JDT 的配置、索引和 Maven 夹具。
+        $entry = (Get-Content "$project/core/src/lsp/servers.json" -Raw | ConvertFrom-Json) | Where-Object name -eq 'jdtls'
+        $relative = "Kestrel/servers/jdtls/$($entry.version)"
+        $local = [IO.Directory]::CreateDirectory("$dir/local").FullName
+        $managed = [IO.Directory]::CreateDirectory("$local/$relative").FullName
+        Copy-Item -LiteralPath "$env:LOCALAPPDATA/$relative/plugins" -Destination $managed -Recurse
+        $config = [IO.Directory]::CreateDirectory("$managed/config_win").FullName
+        Copy-Item -LiteralPath "$env:LOCALAPPDATA/$relative/config_win/config.ini" -Destination $config
+        $src = [IO.Directory]::CreateDirectory("$dir/sample/src/main/java/sample").FullName
+        $pom = '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>sample</groupId><artifactId>navigation</artifactId><version>1</version></project>'
+        [IO.File]::WriteAllText("$dir/sample/pom.xml",$pom,$utf8)
+        $caller = "package sample;`nclass Caller { int load(UserIdMapper mapper) { return mapper.find(42); } }`n"
+        $mapper = "package sample;`nclass UserIdMapper {`n    int find(String name) { return 0; }`n    int find(int id) { return convert(id); }`n    int convert(int id) { return id; }`n    String toUuid(Long id) { return id.toString(); }`n    String toUuid(String id) {`n        /* 转换 */ return toUuid(Long.valueOf(id));`n    }`n}`n"
+        [IO.File]::WriteAllText("$src/Caller.java",$caller,$utf8)
+        [IO.File]::WriteAllText("$src/UserIdMapper.java",$mapper,$utf8)
+        Open-App "$src/Caller.java" -DefaultProfile @{LOCALAPPDATA=$local;APPDATA=[IO.Directory]::CreateDirectory("$dir/roaming").FullName}
+        $ed = Editor
+        [void](Wait-Comparison { if ([CompareWindow]::EditorText($ed) -ceq $caller) { $true } } 'Java 调用文件已载入')
+        Invoke-DefinitionClick $ed ($caller.IndexOf('find')+1)
+        [void](Wait-Comparison {
+            $target = [CompareWindow]::Child($script:window,'Scintilla')
+            if ($target -ne [IntPtr]::Zero -and $target -ne $ed -and
+                [CompareWindow]::EditorText($target) -ceq $mapper -and (Sci $target 2008) -eq $mapper.IndexOf('find(int')) { $true }
+        } '冷启动时单次 Ctrl 单击跨文件跳到 UserIdMapper.find(int)' 30000)
+        [void](Screen 'java-definition')
+        # 同文件内的重载调用，点击前停在另一处定义，确保不是按旧光标发起查询。
+        $target = Editor
+        $at = $utf8.GetByteCount($mapper.Substring(0,$mapper.IndexOf('toUuid(Long.valueOf')))+2
+        Invoke-DefinitionClick $target $at
+        [void](Wait-Comparison {
+            (Sci $target 2008) -eq $mapper.IndexOf('toUuid(Long id)') -and
+                [CompareWindow]::Child($script:window,'Scintilla') -eq $target
+        } 'Java 同文件重载：toUuid(String) 中的调用定位到 toUuid(Long)')
+        [void](Screen 'java-same-file')
+        # 一次投递两次侧键，不能在同一帧把第二步覆盖掉。
+        foreach ($button in 1,2) {
+            $from = Editor
+            foreach ($press in 1,2) {
+                foreach ($msg in 0x20b,0x20c) {
+                    [void][CompareWindow]::PostMessage($from,$msg,[IntPtr]($button -shl 16),[IntPtr]0)
+                }
+            }
+            $destination = if ($button -eq 1) { $ed } else { $target }
+            $position = if ($button -eq 1) { $caller.IndexOf('find')+1 } else { $mapper.IndexOf('toUuid(Long id)') }
+            [void](Wait-Comparison {
+                [CompareWindow]::Child($script:window,'Scintilla') -eq $destination -and
+                    (Sci $destination 2008) -eq $position
+            } "连续两次侧键 $button 应跨越两层")
+        }
+        [void](Sci $target 2025 ($mapper.IndexOf('find(int')+1))
+        Invoke-CommandFromPalette '查找引用'
+        [void](Wait-Comparison {
+            [CompareWindow]::Child($script:window,'Scintilla') -eq $ed -and
+                (Sci $ed 2008) -eq $caller.IndexOf('find')
+        } '查找引用排除声明，唯一调用点直接进入')
+        Invoke-CommandFromPalette '返回上一位置'
+        [void](Wait-Comparison { [CompareWindow]::Child($script:window,'Scintilla') -eq $target } '回到方法声明')
+        Invoke-CommandFromPalette '查看调用层级'
+        [void](Wait-Ui '调用层级' Edit)
+        [void](Screen 'java-calls')
+        $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        $names = @($script:root.FindAll($descendants,$buttons) | ForEach-Object { $_.Current.Name })
+        $up = @($names -like '↑ 上层*load*')
+        $down = @($names -like '↓ 下层*convert*')
+        Assert-Case ($up.Count -eq 1 -and $down.Count -eq 1) "上下层应各有一项：$($names -like '*层*')"
+        Set-UiText '调用层级' 'convert'
+        [void](Wait-Comparison { !(Find-Ui $up[0] Button) } '按方法名过滤调用层级')
+        Invoke-Ui $down[0]
+        [void](Wait-Comparison { (Sci $target 2008) -eq $mapper.IndexOf('convert(int') } '下层进入方法定义')
+        Close-App -CheckVisibility
+    } -UpgradeOnly
 
     Run-Case 'qt-managed-language-server' {
         param($dir)

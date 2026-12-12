@@ -21,8 +21,8 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             AllowSetForegroundWindow, GetWindowThreadProcessId, IsIconic, SMTO_ABORTIFHUNG,
-            SMTO_ERRORONEXIT, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
-            WM_ACTIVATE, WM_COPYDATA, WM_NCDESTROY,
+            SMTO_ERRORONEXIT, SW_HIDE, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow,
+            ShowWindow, WM_ACTIVATE, WM_COPYDATA, WM_NCDESTROY,
         },
     },
 };
@@ -219,6 +219,11 @@ impl Instance {
         self.lease.root()
     }
 
+    /// 与窗口的排他租约使用相同的配置目录和工作区身份，重启后可复用 Java 索引。
+    pub(crate) fn lsp_keys(&self) -> (String, &str) {
+        (key(&self.directory, None), &self.lease.key)
+    }
+
     /// 直接使用已创建的 CPUI 顶层窗口，不另建窗口或常驻轮询线程。
     pub(crate) fn attach(&self, window: HWND, waker: cpui::Waker) -> Result<()> {
         if !self.inbox.window.get().is_null() {
@@ -273,6 +278,11 @@ impl Instance {
             }
             SetForegroundWindow(window);
         }
+    }
+
+    /// winit 只投递销毁消息，退出事件循环后不一定再派发。先在 UI 线程撤下已确认关闭的窗口。
+    pub(crate) fn hide_for_exit(&self) {
+        unsafe { ShowWindow(self.inbox.window.get(), SW_HIDE) };
     }
 
     pub(crate) fn pop(&self) -> Option<Option<PathBuf>> {

@@ -1,20 +1,39 @@
 {
   "$schema": "vscode://schemas/color-theme",
-  "name": "shadcn Warm Paper",
+  "name": "Flexoki Light",
   "type": "light",
   "colors": {
-    "editor.background": "#faf8f3",
-    "editor.foreground": "#221e1a",
-    "sideBar.background": "#f2eee6",
-    "editorWidget.background": "#fefdf9",
-    "panel.border": "#e2dcd0",
-    "editor.lineHighlightBackground": "#f3efe6",
-    "editorLineNumber.foreground": "#7a7065",
-    "list.hoverBackground": "#e9e4d9",
-    "list.activeSelectionBackground": "#e0d9cb",
-    "gitDecoration.addedResourceForeground": "#1f7348",
-    "gitDecoration.modifiedResourceForeground": "#a65712",
-    "editorError.foreground": "#b62d3c"
+    "editor.background": "#fffcf0",
+    "sideBar.background": "#f2f0e5",
+    "editor.foreground": "#282726",
+    "descriptionForeground": "#575653",
+    "editorLineNumber.foreground": "#797870",
+    "panel.border": "#dad8ce",
+    "editorWidget.background": "#fffcf0",
+    "list.hoverBackground": "#ebe9de",
+    "list.activeSelectionBackground": "#dce6de",
+    "editor.lineHighlightBackground": "#f6f3e8",
+    "editor.selectionBackground": "#c6e6df",
+    "focusBorder": "#24837b",
+    "terminal.ansiBlack": "#100f0f",
+    "terminal.ansiRed": "#af3029",
+    "terminal.ansiGreen": "#66800b",
+    "terminal.ansiYellow": "#ad6500",
+    "terminal.ansiBlue": "#205ea6",
+    "terminal.ansiMagenta": "#a02f6f",
+    "terminal.ansiCyan": "#24837b",
+    "terminal.ansiWhite": "#cecdc3",
+    "terminal.ansiBrightBlack": "#6f6e69",
+    "terminal.ansiBrightRed": "#c03e35",
+    "terminal.ansiBrightGreen": "#718715",
+    "terminal.ansiBrightYellow": "#b76a09",
+    "terminal.ansiBrightBlue": "#3171b2",
+    "terminal.ansiBrightMagenta": "#b74583",
+    "terminal.ansiBrightCyan": "#267f76",
+    "terminal.ansiBrightWhite": "#fffcf0",
+    "gitDecoration.addedResourceForeground": "#66800b",
+    "gitDecoration.modifiedResourceForeground": "#ad6500",
+    "editorError.foreground": "#af3029"
   },
   "tokenColors": [
     {
@@ -24,7 +43,7 @@
         "punctuation.definition.comment"
       ],
       "settings": {
-        "foreground": "#82786c",
+        "foreground": "#6f6e69",
         "fontStyle": "italic"
       }
     },
@@ -36,7 +55,7 @@
         "storage.modifier"
       ],
       "settings": {
-        "foreground": "#ad3b24"
+        "foreground": "#a02f6f"
       }
     },
     {
@@ -47,7 +66,7 @@
         "meta.function-call"
       ],
       "settings": {
-        "foreground": "#255d8f"
+        "foreground": "#205ea6"
       }
     },
     {
@@ -59,7 +78,7 @@
         "entity.name.struct"
       ],
       "settings": {
-        "foreground": "#8f5a14"
+        "foreground": "#9f4b16"
       }
     },
     {
@@ -69,7 +88,7 @@
         "string.quoted"
       ],
       "settings": {
-        "foreground": "#276d49"
+        "foreground": "#24746c"
       }
     },
     {
@@ -79,7 +98,7 @@
         "constant.language"
       ],
       "settings": {
-        "foreground": "#9c4b1a"
+        "foreground": "#5e409d"
       }
     },
     {
@@ -91,7 +110,7 @@
         "meta.preprocessor"
       ],
       "settings": {
-        "foreground": "#6b4c9a"
+        "foreground": "#af3029"
       }
     },
     {
@@ -101,7 +120,7 @@
         "keyword.operator"
       ],
       "settings": {
-        "foreground": "#6d6358"
+        "foreground": "#575653"
       }
     }
   ]

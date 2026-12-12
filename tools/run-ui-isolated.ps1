@@ -152,7 +152,8 @@ $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
 try {
     # Rust 的多进程桌面场景独立于 Qt 的 30 秒 --self-test 预算。
     $timeoutMs = switch ($Suite) {
-        'rust' { 360000 }
+        # 既有场景实测约 355 秒，另留完整导航回归的时间；单项超时保持不变。
+        'rust' { 420000 }
         # 每轮最多六个场景、三款程序，每个进程至少采样七秒。
         'analysis' { 240000 + 180000 * $MemoryRuns + 6000 * $Runs }
         default { [Math]::Max(240000, $Runs * 15000) }

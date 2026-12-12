@@ -129,7 +129,7 @@ impl Workbench {
                             .flatten();
                         let group = ui.container(Style::stack().h(26).w_fill());
                         let clicked = group.children(|ui| {
-                            let hit = action_hit(ui, &row.title, &path);
+                            let hit = super::action_target(ui, &row.title, &path);
                             let hovered = hit.hovered();
                             ui.container(
                                 Style::row()
@@ -383,7 +383,7 @@ impl Workbench {
                                             .ghost()
                                             .w_fill()
                                             .icon(&icons::bitmap(icon, pal.c(tone), 14))
-                                            .tooltip(path)
+                                            .aria_description(path)
                                             .response();
                                         if hit.clicked() {
                                             clicked = Some((path.to_owned(), staged));
@@ -572,7 +572,6 @@ impl Workbench {
                                         ui.text(label(path)).text_size(12).w_fill().truncate();
                                         ui.badge(info.hits.len());
                                     });
-                                ui.tooltip(&r, &info.path);
                                 if r.clicked() {
                                     collapse = Some(info.path.clone());
                                 }
@@ -643,6 +642,7 @@ impl Workbench {
                             column: col,
                             length: 0,
                             utf8: false,
+                            travel: None,
                         },
                     ));
                 }

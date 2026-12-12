@@ -70,15 +70,19 @@ fn action_region(ui: &mut Ui<'_>, label: &str, detail: &str) -> bool {
 }
 
 fn action_hit(ui: &mut Ui<'_>, label: &str, detail: &str) -> Response {
-    let hit = ui
-        .canvas(Sizing::FILL, Sizing::FILL)
+    let hit = action_target(ui, label, detail);
+    ui.tooltip(&hit, detail);
+    hit
+}
+
+/// 文件树的完整路径只供读屏区分同名项，悬停时不遮挡相邻行。
+fn action_target(ui: &mut Ui<'_>, label: &str, detail: &str) -> Response {
+    ui.canvas(Sizing::FILL, Sizing::FILL)
         .keys(&[Key::Enter, Key::Space])
         .aria_role(cpui::accesskit::Role::Button)
         .aria_label(label)
         .aria_description(detail)
-        .paint(|_| {});
-    ui.tooltip(&hit, detail);
-    hit
+        .paint(|_| {})
 }
 
 fn muted(ui: &mut Ui<'_>, text: impl Display, pal: &Palette) {
@@ -210,6 +214,13 @@ impl Workbench {
         self.dialog_results(ui);
         for action in native {
             if !self.editor_covered() {
+                // 历史目标若已关掉，先完成加载，成功后下一步才能消费该记录。
+                if matches!(action, Cmd::NavigateBack | Cmd::NavigateForward)
+                    && self.pending_jump.is_some()
+                    && let Some(parent) = parent
+                {
+                    self.editor_for_frame(parent, ui.waker());
+                }
                 self.execute(ui, action);
             }
         }
@@ -229,10 +240,6 @@ impl Workbench {
         }
         self.open_queued(ui);
         startup_mark!("ui events done");
-        if self.pending_close {
-            ui.close_window();
-            return;
-        }
         let pal = self.prefs.palettes[self.prefs.theme].clone();
         icons::begin_frame(ui, &pal.id);
         if let Some(parent) = parent {
@@ -280,6 +287,11 @@ impl Workbench {
                     });
                 self.draw_overlays(ui, &pal);
             });
+        // 确认卡片可以在本帧完成退出；不等下一次输入或重绘。
+        if self.pending_close {
+            ui.close_window();
+            return;
+        }
         if self.editor_covered() && self.freeze_editor() {
             ui.request_repaint();
         } else if !self.editor_covered() {
@@ -494,7 +506,7 @@ impl Workbench {
                                                 .children(|ui| icons::draw(ui, "x", fg, 13));
                                                 if action_region(ui, "关闭窗口", "关闭窗口")
                                                 {
-                                                    self.switch(Switch::Exit);
+                                                    ui.request_close();
                                                 }
                                             });
                                     });
@@ -820,7 +832,6 @@ fn tab_strip(
                                                     .aria_role(cpui::accesskit::Role::Tab)
                                                     .aria_label(&title)
                                                     .paint(|_| {});
-                                                ui.tooltip(&hit, path_text(&tab.path));
                                                 if ui.drag_source(&hit, || TabDrag(tab.id))
                                                     && !active
                                                 {
@@ -1329,6 +1340,11 @@ impl Workbench {
                                     .response()
                             });
                             if interactive && std::mem::take(&mut self.find.focus) {
+                                // 查找框实际出现时再交接焦点，覆盖同帧打开文档留下的聚焦请求。
+                                self.focus_editor = false;
+                                if let Some(view) = self.active().and_then(|t| t.editor.as_ref()) {
+                                    view.focus_parent();
+                                }
                                 ui.focus(&input);
                                 let n = self.find.query.len();
                                 ui.select_text(&input, 0..n);
@@ -1686,12 +1702,24 @@ impl Workbench {
         let command = self.bindings.iter().find_map(|&(cmd, shortcut, _)| {
             let editing = matches!(
                 cmd,
-                Cmd::Definition | Cmd::Complete | Cmd::Format | Cmd::Comment | Cmd::Occurrence
+                Cmd::Definition
+                    | Cmd::Implementation
+                    | Cmd::CallHierarchy
+                    | Cmd::References
+                    | Cmd::Complete
+                    | Cmd::Format
+                    | Cmd::Comment
+                    | Cmd::Occurrence
             );
             let terminal_blocked = matches!(
                 cmd,
                 Cmd::TaskPalette
                     | Cmd::Definition
+                    | Cmd::Implementation
+                    | Cmd::CallHierarchy
+                    | Cmd::References
+                    | Cmd::NavigateBack
+                    | Cmd::NavigateForward
                     | Cmd::Complete
                     | Cmd::Format
                     | Cmd::Find
@@ -1795,11 +1823,14 @@ impl Workbench {
             }
             Cmd::Find | Cmd::Replace => {
                 if let Some(view) = self.active().and_then(|t| t.editor.as_ref()) {
-                    view.focus_parent();
+                    if cmd == Cmd::Find
+                        && let Some(text) = view.selected_text()
+                    {
+                        self.find.query = text;
+                    }
                     self.find.shown = true;
                     self.find.replace = cmd == Cmd::Replace;
                     self.find.focus = true;
-                    self.focus_editor = false;
                     self.refresh_find();
                 }
             }
@@ -1888,6 +1919,11 @@ impl Workbench {
             }
             Cmd::Complete => self.lsp_request("completion", None, false),
             Cmd::Definition => self.lsp_request("definition", None, false),
+            Cmd::Implementation => self.lsp_request("implementation", None, false),
+            Cmd::CallHierarchy => self.lsp_request("prepareCallHierarchy", None, false),
+            Cmd::References => self.lsp_request("references", None, false),
+            Cmd::NavigateBack => self.navigate_history(false),
+            Cmd::NavigateForward => self.navigate_history(true),
             Cmd::Format => self.lsp_request("formatting", None, false),
             Cmd::TerminalCopy => {
                 if let Some(id) = self.terminals.active {

@@ -464,7 +464,7 @@ void checkThemes(State* st, ThemeManager& themes, Session& session)
             bad << t.name + ":" + unresolved.join(',');
     }
     st->check(themes.themes().size() == 10 && bad.isEmpty() && themes.current().id == "builtin:shadcn-zinc",
-              QStringLiteral("10 套内置主题编译、样式表无残留令牌、首启默认 Zinc %1").arg(bad.join("; ")));
+              QStringLiteral("10 套内置主题编译、样式表无残留令牌、首启默认 Everforest %1").arg(bad.join("; ")));
 
     QTemporaryDir tmp;
     QFile f(tmp.filePath("selftest-light.json"));

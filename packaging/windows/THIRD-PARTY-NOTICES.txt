@@ -27,3 +27,31 @@ Lucide 图标使用 ISC License，源自 Feather 的图标部分使用 MIT Licen
 安装程序使用 Inno Setup 6.7.4（Jordan Russell、Martijn Laan）。
 应用本地 Visual C++ 14.44 运行库属 Microsoft，再分发条款见：
 https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+
+内置主题配色（Kestrel 适配）
+Everforest — sainnhe · https://github.com/sainnhe/everforest-vscode
+Flexoki Light — Steph Ango · https://github.com/kepano/flexoki
+Vesper — Rauno Freiberg · https://github.com/raunofreiberg/vesper （配色灵感）
+
+Everforest / Flexoki — MIT License
+
+Copyright (c) 2020 sainnhe
+Copyright (c) 2023 Steph Ango
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,20 +1,39 @@
 {
   "$schema": "vscode://schemas/color-theme",
-  "name": "One Dark Pro",
+  "name": "Vesper",
   "type": "dark",
   "colors": {
-    "editor.background": "#282c34",
-    "editor.foreground": "#abb2bf",
-    "sideBar.background": "#21252b",
-    "editorWidget.background": "#2c313c",
-    "panel.border": "#353b47",
-    "editor.lineHighlightBackground": "#2c313a",
-    "editorLineNumber.foreground": "#636d83",
-    "list.hoverBackground": "#2c313a",
-    "list.activeSelectionBackground": "#343a46",
-    "gitDecoration.addedResourceForeground": "#98c379",
-    "gitDecoration.modifiedResourceForeground": "#e5c07b",
-    "editorError.foreground": "#e06c75"
+    "editor.background": "#101010",
+    "sideBar.background": "#171717",
+    "editor.foreground": "#e8e6e3",
+    "descriptionForeground": "#b9b6b3",
+    "editorLineNumber.foreground": "#858585",
+    "panel.border": "#2a2a2a",
+    "editorWidget.background": "#202020",
+    "list.hoverBackground": "#232323",
+    "list.activeSelectionBackground": "#34302c",
+    "editor.lineHighlightBackground": "#1b1b1b",
+    "editor.selectionBackground": "#493a30",
+    "focusBorder": "#ffc799",
+    "terminal.ansiBlack": "#363636",
+    "terminal.ansiRed": "#ff8080",
+    "terminal.ansiGreen": "#99e5b8",
+    "terminal.ansiYellow": "#ffc799",
+    "terminal.ansiBlue": "#90b9e3",
+    "terminal.ansiMagenta": "#e0b3d7",
+    "terminal.ansiCyan": "#99ffe4",
+    "terminal.ansiWhite": "#e8e6e3",
+    "terminal.ansiBrightBlack": "#898989",
+    "terminal.ansiBrightRed": "#ff9a9a",
+    "terminal.ansiBrightGreen": "#b4f3cb",
+    "terminal.ansiBrightYellow": "#ffdbb9",
+    "terminal.ansiBrightBlue": "#a6cff2",
+    "terminal.ansiBrightMagenta": "#edc7ea",
+    "terminal.ansiBrightCyan": "#b9ffea",
+    "terminal.ansiBrightWhite": "#ffffff",
+    "gitDecoration.addedResourceForeground": "#99e5b8",
+    "gitDecoration.modifiedResourceForeground": "#ffc799",
+    "editorError.foreground": "#ff8080"
   },
   "tokenColors": [
     {
@@ -24,7 +43,7 @@
         "punctuation.definition.comment"
       ],
       "settings": {
-        "foreground": "#7f848e",
+        "foreground": "#969696",
         "fontStyle": "italic"
       }
     },
@@ -36,7 +55,7 @@
         "storage.modifier"
       ],
       "settings": {
-        "foreground": "#c678dd"
+        "foreground": "#ffc799"
       }
     },
     {
@@ -47,7 +66,7 @@
         "meta.function-call"
       ],
       "settings": {
-        "foreground": "#61afef"
+        "foreground": "#f8e4ce"
       }
     },
     {
@@ -59,7 +78,7 @@
         "entity.name.struct"
       ],
       "settings": {
-        "foreground": "#e5c07b"
+        "foreground": "#f5f1ec"
       }
     },
     {
@@ -69,7 +88,7 @@
         "string.quoted"
       ],
       "settings": {
-        "foreground": "#98c379"
+        "foreground": "#99ffe4"
       }
     },
     {
@@ -79,7 +98,7 @@
         "constant.language"
       ],
       "settings": {
-        "foreground": "#d19a66"
+        "foreground": "#ffd4ab"
       }
     },
     {
@@ -91,7 +110,7 @@
         "meta.preprocessor"
       ],
       "settings": {
-        "foreground": "#e06c75"
+        "foreground": "#ffc799"
       }
     },
     {
@@ -101,7 +120,7 @@
         "keyword.operator"
       ],
       "settings": {
-        "foreground": "#9198a6"
+        "foreground": "#b2aeab"
       }
     }
   ]

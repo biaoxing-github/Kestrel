@@ -1,6 +1,7 @@
 //! Windows 原生 Scintilla 视口。Rust 持有窗口、文档身份、主题和跨面板行为。
 use crate::{
-    document::{Ending, lsp_position, utf16_byte_offset},
+    commands::Cmd,
+    document::{Ending, utf16_byte_offset},
     preferences::{Palette, Preferences},
 };
 use anyhow::{Context, Result, ensure};
@@ -27,11 +28,11 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            CallNextHookEx, CreateWindowExW, DestroyWindow, GetClientRect, GetPropW, HC_ACTION,
-            HHOOK, IsWindow, MSG, PM_REMOVE, RemovePropW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
-            SWP_NOZORDER, SendMessageW, SetPropW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-            UnhookWindowsHookEx, WH_GETMESSAGE, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PRINTCLIENT,
-            WM_SYSKEYDOWN, WS_CHILD, WS_CLIPCHILDREN,
+            CallNextHookEx, CreateWindowExW, DestroyWindow, GetClientRect, GetParent, GetPropW,
+            HC_ACTION, HHOOK, IsWindow, MSG, PM_REMOVE, RemovePropW, SW_HIDE, SW_SHOWNA,
+            SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetPropW, SetWindowPos, SetWindowsHookExW,
+            ShowWindow, UnhookWindowsHookEx, WH_GETMESSAGE, WM_KEYDOWN, WM_NOTIFY, WM_NULL,
+            WM_PRINTCLIENT, WM_SYSKEYDOWN, WS_CHILD, WS_CLIPCHILDREN,
         },
     },
 };
@@ -41,6 +42,7 @@ mod sci {
     include!(concat!(env!("OUT_DIR"), "/sci.rs"));
 }
 use sci::*;
+mod navigation;
 
 unsafe extern "C" {
     fn Scintilla_RegisterClasses(module: *mut c_void) -> i32;
@@ -77,7 +79,7 @@ unsafe extern "system" {
     fn CreateLexer(name: *const c_char) -> *mut c_void;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Chord {
     pub vk: u32,
     pub ctrl: bool,
@@ -91,8 +93,10 @@ pub(crate) enum Notice {
         removed: usize,
         bytes: Vec<u8>,
     },
-    Key(Chord),
+    Key(Cmd),
     Hover(usize),
+    /// 点击点使用 Scintilla 的 UTF-8 字节坐标，不改变已有光标。
+    Navigate(usize, &'static str),
 }
 
 #[repr(C)]
@@ -121,12 +125,13 @@ struct Notification {
 }
 
 struct Signals {
+    navigation: navigation::Pointer,
     child: HWND,
     wake: Waker,
     /// 一轮原生绘制会同时报告选区、滚动条和尺寸变化，合并为一次工作台更新。
     wake_pending: Cell<bool>,
     queue: RefCell<Vec<Notice>>,
-    shortcuts: RefCell<Vec<Chord>>,
+    shortcuts: RefCell<Vec<(Chord, Cmd)>>,
     // 原生控件在绘制时才知道最长行和换行后的行数，只在范围改变时通知桌面层。
     extent: Cell<(isize, isize)>,
     coordinates: Cell<Option<(usize, usize, usize)>>,
@@ -145,10 +150,6 @@ fn visible_lines(hwnd: HWND) -> isize {
         let lines = SendMessageW(hwnd, SCI_GETLINECOUNT, 0, 0);
         SendMessageW(hwnd, SCI_VISIBLEFROMDOCLINE, lines as usize, 0)
     }
-}
-
-fn same_key(a: Chord, b: Chord) -> bool {
-    a.vk == b.vk && a.ctrl == b.ctrl && a.shift == b.shift && a.alt == b.alt
 }
 
 /// 仅从本 GUI 线程的消息队列拦截已注册编辑区的全局快捷键。
@@ -187,9 +188,13 @@ unsafe extern "system" fn route_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
             let data = unsafe { GetPropW(msg.hwnd, EDITOR_SIGNALS) }.cast::<Signals>();
             if let Some(signals) = unsafe { data.as_ref() }
-                && let Some(key) = shortcut(signals, msg.wParam as u32)
+                && let Some(cmd) = shortcut(signals, msg.wParam as u32)
             {
-                signals.queue.borrow_mut().push(Notice::Key(key));
+                // 不等下一帧才移交键盘，否则紧跟查找快捷键的字符可能替换正文选区。
+                if matches!(cmd, Cmd::Find | Cmd::Replace) {
+                    unsafe { SetFocus(GetParent(msg.hwnd)) };
+                }
+                signals.queue.borrow_mut().push(Notice::Key(cmd));
                 signals.request_update();
                 msg.message = WM_NULL;
             }
@@ -198,7 +203,7 @@ unsafe extern "system" fn route_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
 }
 
-fn shortcut(signals: &Signals, vk: u32) -> Option<Chord> {
+fn shortcut(signals: &Signals, vk: u32) -> Option<Cmd> {
     let down = |vk| unsafe { GetKeyState(i32::from(vk)) < 0 };
     let key = Chord {
         vk,
@@ -210,8 +215,7 @@ fn shortcut(signals: &Signals, vk: u32) -> Option<Chord> {
         .shortcuts
         .borrow()
         .iter()
-        .any(|&global| same_key(global, key))
-        .then_some(key)
+        .find_map(|&(chord, cmd)| (chord == key).then_some(cmd))
 }
 
 // WM_NOTIFY 只在 Win32 消息调用期间借用字节；队列拥有完整插入内容。
@@ -234,6 +238,7 @@ unsafe extern "system" fn parent_message(
                     let flags = notification.modification as u32;
                     if flags & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT) != 0 {
                         signals.coordinates.set(None);
+                        signals.navigation.clear(signals.child);
                     }
                     let length = notification.length as usize;
                     if flags & SC_MOD_INSERTTEXT != 0 {
@@ -259,7 +264,7 @@ unsafe extern "system" fn parent_message(
                 SCN_CHARADDED if matches!(notification.ch, 10 | 13) => {
                     indent_after_return(signals.child, notification.ch as u8);
                 }
-                SCN_DWELLSTART if position >= 0 => {
+                SCN_DWELLSTART if position >= 0 && !signals.navigation.highlighted() => {
                     signals
                         .queue
                         .borrow_mut()
@@ -307,6 +312,8 @@ pub(crate) struct Editor {
     bounds: [i32; 4],
     style_scale: f32,
     restore_line: Option<usize>,
+    /// 新标签初次定位时 HWND 可能还没有尺寸，等实际视口布局后再检查落点。
+    reveal_hit: bool,
     popup_cutouts: [Option<[i32; 4]>; 2],
 }
 
@@ -336,7 +343,7 @@ impl Editor {
         unsafe { &*self.signals }
     }
 
-    pub fn new(parent: HWND, wake: Waker, shortcuts: Vec<Chord>) -> Result<Self> {
+    pub fn new(parent: HWND, wake: Waker, shortcuts: Vec<(Chord, Cmd)>) -> Result<Self> {
         use std::sync::OnceLock;
         static REGISTERED: OnceLock<bool> = OnceLock::new();
         let module = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -369,6 +376,7 @@ impl Editor {
         let out = Self {
             parent,
             signals: Box::into_raw(Box::new(Signals {
+                navigation: navigation::Pointer::default(),
                 child,
                 wake,
                 wake_pending: Cell::new(false),
@@ -381,9 +389,14 @@ impl Editor {
             bounds: [-1; 4],
             style_scale: 0.0,
             restore_line: None,
+            reveal_hit: false,
             popup_cutouts: [None; 2],
         };
         let ptr = out.signals as usize;
+        ensure!(
+            unsafe { SetWindowSubclass(child, Some(navigation::mouse_message), 1, ptr) } != 0,
+            "编辑器鼠标接线失败"
+        );
         ensure!(
             unsafe { SetWindowSubclass(parent, Some(parent_message), child as usize, ptr) } != 0,
             "编辑器通知接线失败"
@@ -523,6 +536,24 @@ impl Editor {
                 );
             }
         }
+        self.show_position();
+    }
+
+    /// 仅复用已布局、无浮层裁剪的相同视口，尺寸变化交给正常布局。
+    pub fn navigation_bounds(&self) -> Option<[i32; 4]> {
+        (self.shown && self.popup_cutouts == [None; 2]).then_some(self.bounds)
+    }
+
+    pub fn resume_navigation(&mut self, bounds: [i32; 4], focused: bool) {
+        if self.bounds == bounds && self.popup_cutouts == [None; 2] {
+            self.show_position();
+            if focused {
+                self.focus();
+            }
+        }
+    }
+
+    fn show_position(&mut self) {
         if !self.shown {
             self.shown = true;
             unsafe {
@@ -532,10 +563,19 @@ impl Editor {
         if let Some(line) = self.restore_line.take() {
             self.call(SCI_SETFIRSTVISIBLELINE, line, 0);
         }
+        if std::mem::take(&mut self.reveal_hit) {
+            let pos = self.caret();
+            let y = self.call(SCI_POINTYFROMPOSITION, 0, pos as isize);
+            if y < 0 || y + self.call(SCI_TEXTHEIGHT, 0, 0) > self.bounds[3] as isize {
+                self.call(SCI_VERTICALCENTRECARET, 0, 0);
+            }
+            self.call(SCI_SCROLLCARET, 0, 0);
+        }
     }
 
     pub fn hide(&mut self) {
         if self.shown {
+            self.signals().navigation.clear(self.signals().child);
             self.shown = false;
             unsafe {
                 ShowWindow(self.signals().child, SW_HIDE);
@@ -666,7 +706,7 @@ impl Editor {
         self.signals().wake_pending.set(false);
         self.signals().queue.take()
     }
-    pub fn shortcuts(&mut self, shortcuts: Vec<Chord>) {
+    pub fn shortcuts(&mut self, shortcuts: Vec<(Chord, Cmd)>) {
         self.signals().shortcuts.replace(shortcuts);
     }
     pub fn focused(&self) -> bool {
@@ -678,6 +718,7 @@ impl Editor {
 
     /// 装入内存正文；返回是否更换了 Scintilla 文档，以便调用方恢复文档私有的词法器。
     pub fn install(&self, text: &str, readonly: bool, without_styles: bool) -> bool {
+        self.signals().navigation.clear(self.signals().child);
         self.call(SCI_SETMODEVENTMASK, 0, 0);
         let current_without_styles =
             self.call(SCI_GETDOCUMENTOPTIONS, 0, 0) & SC_DOCUMENTOPTION_STYLES_NONE as isize != 0;
@@ -887,6 +928,12 @@ impl Editor {
             ..self.call(SCI_GETSELECTIONEND, 0, 0) as usize
     }
 
+    /// 只读取主选区的 UTF-8 字节，不经剪贴板，也不复制整篇文档。
+    pub fn selected_text(&self) -> Option<String> {
+        let range = self.selection();
+        (!range.is_empty()).then(|| self.slice(range))
+    }
+
     pub fn line_range(&self, line: usize) -> Option<Range<usize>> {
         if line >= self.call(SCI_GETLINECOUNT, 0, 0) as usize {
             return None;
@@ -912,8 +959,10 @@ impl Editor {
                 |offset: Option<usize>| offset.filter(|&offset| text.is_char_boundary(offset));
             let start = valid(start).unwrap_or(0);
             let end = valid(end).unwrap_or(start);
+            self.call(SCI_ENSUREVISIBLE, line, 0);
             self.select(range.start + start..range.start + end);
             self.restore_line = None;
+            self.reveal_hit = true;
         }
     }
 
@@ -936,7 +985,9 @@ impl Editor {
     pub fn position(&self, point: usize) -> Value {
         let line = self.call(SCI_LINEFROMPOSITION, point, 0) as usize;
         let lo = self.call(SCI_POSITIONFROMLINE, line, 0) as usize;
-        lsp_position(line, &self.slice(lo..point))
+        // 直接在文档内数 UTF-16 单元，不复制长行的前缀。
+        let character = self.call(SCI_COUNTCODEUNITS, lo, point as isize);
+        serde_json::json!({"line":line,"character":character})
     }
 
     pub fn range(&self, range: &Value) -> Option<Range<usize>> {
@@ -964,6 +1015,7 @@ impl Editor {
     }
 
     pub fn set_language(&self, lang: &str) {
+        self.signals().navigation.language.set(lang != "plaintext");
         let (lexer, words) = language_spec(lang);
         let lexer_ptr = lexer.map_or(null_mut(), |name| unsafe { CreateLexer(name.as_ptr()) });
         self.call(SCI_SETILEXER, 0, lexer_ptr as isize);
@@ -1067,9 +1119,10 @@ impl Editor {
                 0xff00_0000 | color(token),
             );
         }
-        self.call(SCI_SETEXTRAASCENT, 0, 0);
-        self.call(SCI_SETEXTRADESCENT, 0, 0);
-        let base = self.call(SCI_TEXTHEIGHT, 0, 0);
+        // 清零行距再测量会临时增大每屏行数，Scintilla 会把靠近文末的视口向上推。
+        let base = self.call(SCI_TEXTHEIGHT, 0, 0)
+            - self.call(SCI_GETEXTRAASCENT, 0, 0)
+            - self.call(SCI_GETEXTRADESCENT, 0, 0);
         let logical_height = (font_px.max(8.0) * 20.0 / 13.0).round();
         let extra = ((logical_height * scale).round() as isize - base).max(0);
         self.call(SCI_SETEXTRAASCENT, extra as usize / 2, 0);
@@ -1103,6 +1156,8 @@ impl Editor {
         self.call(SCI_INDICSETSTYLE, 0, INDIC_ROUNDBOX as isize);
         self.call(SCI_INDICSETALPHA, 0, 60);
         self.call(SCI_INDICSETFORE, 0, color("fg-primary"));
+        self.call(SCI_INDICSETSTYLE, navigation::LINK, INDIC_PLAIN as isize);
+        self.call(SCI_INDICSETFORE, navigation::LINK, color("status-modified"));
         for (offset, (style, token)) in [(250, "status-error"), (251, "status-modified")]
             .into_iter()
             .enumerate()
@@ -1347,6 +1402,7 @@ impl Drop for Editor {
                 RemoveWindowSubclass(self.parent, Some(parent_message), child as usize);
             }
             if IsWindow(child) != 0 {
+                RemoveWindowSubclass(child, Some(navigation::mouse_message), 1);
                 RemovePropW(child, EDITOR_SIGNALS);
                 DestroyWindow(child);
             }

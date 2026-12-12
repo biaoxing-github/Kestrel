@@ -1339,7 +1339,7 @@ impl Workbench {
     }
 
     fn definitions_panel(&mut self, ui: &mut Ui<'_>, pal: &Palette) {
-        let field = self.picker_input(ui, "选择定义");
+        let field = self.picker_input(ui, self.target_prompt);
         if field.changed() {
             self.picker_index = 0;
         }
@@ -1348,15 +1348,8 @@ impl Workbench {
             .definitions
             .iter()
             .enumerate()
-            .filter_map(|(i, target)| {
-                let path = self
-                    .root
-                    .as_ref()
-                    .and_then(|root| target.path.strip_prefix(root).ok())
-                    .unwrap_or(&target.path);
-                let title = format!("{}:{}", path_text(path), target.jump.line + 1);
-                title.to_lowercase().contains(&query).then_some((i, title))
-            })
+            .filter(|(_, target)| query.is_empty() || target.title.to_lowercase().contains(&query))
+            .map(|(i, target)| (i, &target.title))
             .collect();
         picker_navigation(ui, &mut self.picker_index, choices.len());
         let mut choice = field
@@ -1365,7 +1358,7 @@ impl Workbench {
             .flatten()
             .map(|v| v.0);
         if choices.is_empty() {
-            muted(ui, "没有匹配的定义", pal);
+            muted(ui, "没有匹配的目标", pal);
         }
         ui.list(choices.len())
             .row_height(31)
@@ -1381,7 +1374,7 @@ impl Workbench {
             let target = &self.definitions[index];
             let (path, jump) = (target.path.clone(), target.jump.clone());
             self.close_overlay();
-            self.open_file(path, Some(jump));
+            self.follow_symbol(path, jump);
         }
     }
 

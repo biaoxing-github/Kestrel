@@ -48,6 +48,11 @@ pub(crate) enum Cmd {
     LspRestart,
     Complete,
     Definition,
+    Implementation,
+    CallHierarchy,
+    References,
+    NavigateBack,
+    NavigateForward,
     Format,
     TerminalCopy,
     TerminalPaste,
@@ -194,6 +199,41 @@ commands![
         "编辑",
         "F12"
     ),
+    (
+        Implementation,
+        "editor.goToImplementation",
+        "跳转到实现",
+        "编辑",
+        "Ctrl+F12"
+    ),
+    (
+        CallHierarchy,
+        "editor.callHierarchy",
+        "查看调用层级",
+        "编辑",
+        "Ctrl+Alt+H"
+    ),
+    (
+        References,
+        "editor.findReferences",
+        "查找引用",
+        "编辑",
+        "Alt+F7"
+    ),
+    (
+        NavigateBack,
+        "editor.navigateBack",
+        "返回上一位置",
+        "编辑",
+        "Alt+Left"
+    ),
+    (
+        NavigateForward,
+        "editor.navigateForward",
+        "前进到下一位置",
+        "编辑",
+        "Alt+Right"
+    ),
     (Format, "editor.format", "格式化文档", "编辑", "Shift+Alt+F"),
     (TerminalCopy, "terminal.copy", "复制终端选区", "终端", ""),
     (TerminalPaste, "terminal.paste", "粘贴到终端", "终端", ""),
@@ -221,12 +261,26 @@ pub(crate) fn parse_binding(binding: &str) -> Option<Shortcut> {
 }
 
 pub(crate) fn bindings(values: &Value) -> Vec<(Cmd, Shortcut, Option<Chord>)> {
-    ALL.iter()
+    let mut keys: Vec<_> = ALL
+        .iter()
         .filter_map(|cmd| {
             let shortcut = cmd.shortcut(values)?;
             Some((cmd.cmd, shortcut, to_native(shortcut)))
         })
-        .collect()
+        .collect();
+    // 显式改键（含禁用）优先；别名不抢占用户已绑定的组合。
+    for (cmd, binding) in [
+        (Cmd::NavigateBack, "Ctrl+Alt+Left"),
+        (Cmd::NavigateForward, "Ctrl+Alt+Right"),
+    ] {
+        let shortcut = parse_binding(binding).expect("导航别名有效");
+        if values["keybindings"].get(entry(cmd).id).is_none()
+            && !keys.iter().any(|(_, key, _)| *key == shortcut)
+        {
+            keys.push((cmd, shortcut, to_native(shortcut)));
+        }
+    }
+    keys
 }
 
 fn to_native(shortcut: Shortcut) -> Option<Chord> {
@@ -241,7 +295,10 @@ fn to_native(shortcut: Shortcut) -> Option<Chord> {
         KeyCode::Named(Key::Space) => 0x20,
         KeyCode::Named(Key::Tab) => 0x09,
         KeyCode::Named(Key::Enter) => 0x0d,
+        KeyCode::Named(Key::Left) => 0x25,
+        KeyCode::Named(Key::Right) => 0x27,
         KeyCode::Named(Key::F5) => 0x74,
+        KeyCode::Named(Key::F7) => 0x76,
         KeyCode::Named(Key::F12) => 0x7b,
         _ => return None,
     };

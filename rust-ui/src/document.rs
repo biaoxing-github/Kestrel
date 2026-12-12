@@ -2,7 +2,6 @@
 use crate::editor::DiskIndex;
 use anyhow::{Context, Result, bail};
 use kestrel_core::textio;
-use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -51,10 +50,6 @@ pub(crate) fn moved_path(path: &Path, old: &Path, new: &Path) -> Option<PathBuf>
     } else {
         new.join(suffix)
     })
-}
-
-pub(crate) fn lsp_position(line: usize, prefix: &str) -> Value {
-    json!({"line":line, "character":prefix.encode_utf16().count()})
 }
 
 /// 行后位置按 LSP 截到行末，代理对中间不是有效的字节位置。
@@ -204,7 +199,6 @@ mod tests {
         assert_eq!(utf16_byte_offset(text, 2), None);
         assert_eq!(utf16_byte_offset(text, 4), Some(8));
         assert_eq!(utf16_byte_offset(text, 6), Some(text.len()));
-        assert_eq!(lsp_position(7, &text[..8]), json!({"line":7,"character":4}));
     }
 
     #[test]

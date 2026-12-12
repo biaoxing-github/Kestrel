@@ -60,6 +60,7 @@ impl SearchPanel {
                 column: hit.col,
                 length,
                 utf8: true,
+                travel: None,
             },
         )
     }

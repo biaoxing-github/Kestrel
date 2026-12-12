@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn qt_thumb_repaints_on_hover_and_drags_on_both_axes() {
-        // 令牌期望取自 Qt 的 Zinc 样式；边框抗锯齿像素不参与采样。
+        // Everforest 悬停色为画布色 #2d353b 混入 32% 正文色 #dbd1b9；边框抗锯齿像素不参与采样。
         let pal = Palette::compile(
             "shadcn-zinc".into(),
             include_str!("../../../app/resources/themes/shadcn-zinc.json"),
@@ -157,13 +157,13 @@ mod tests {
             ctx.frame(&mut target, &mut app);
             ctx.input.pointer = Some(at(100.0));
             ctx.frame(&mut target, &mut app);
-            assert_ne!(color(&target, 10.0), 0x565659);
+            assert_ne!(color(&target, 10.0), 0x656763);
 
             // 从轨道移入滑块，不点击；原生定时器只在命中变化时调度绘制。
             ctx.input.pointer = Some(at(10.0));
             assert!(ctx.hover_changed(), "轨道移入滑块必须触发重绘");
             ctx.frame(&mut target, &mut app);
-            assert_eq!(color(&target, 10.0), 0x565659);
+            assert_eq!(color(&target, 10.0), 0x656763);
             ctx.input.pressed = true;
             ctx.input.down = true;
             ctx.frame(&mut target, &mut app);
