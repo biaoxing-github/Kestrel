@@ -1,9 +1,13 @@
 <# 在不可见的 Windows 桌面中运行原生 UI 验证。不会切换输入桌面。 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('rust','qt-large-file','installed-startup','installer')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('rust','qt-large-file','benchmark','analysis','installed-startup','installer')][string]$Suite,
     [Parameter(Mandatory)][string]$Output,
     [string[]]$Cases,
     [ValidateRange(3,200)][int]$Runs = 12,
+    [string]$Winc,
+    [ValidateRange(1,10)][int]$MemoryRuns=5,
+    [string[]]$MemoryCases,
+    [switch]$ScreenshotsOnly,
     [string]$QtProbe,
     [string]$RustExecutable,
     [string]$InstalledExecutable,
@@ -98,6 +102,19 @@ $action = switch ($Suite) {
         if ($Cases) { $command += ' -Cases @(' + (($Cases | ForEach-Object {Quote-Argument $_}) -join ',') + ')' }
         $command
     }
+    'benchmark' {
+        if (!$Winc) { throw '基准需要提供独立的 Winc 便携版路径' }
+        $command = "& ./tools/compare-ui.ps1 -Output $argsOut -Runs $Runs -Winc $(Quote-Argument (Resolve-Path -LiteralPath $Winc).Path)"
+        if ($ScreenshotsOnly) { $command += ' -ScreenshotsOnly' }
+        $command
+    }
+    'analysis' {
+        if (!$Winc) { throw '分析需要本轮 Winc 便携版路径' }
+        $command="& ./tools/analyze-ui-performance.ps1 -Output $argsOut -MemoryRuns $MemoryRuns -ReadyRuns $Runs -Winc $(Quote-Argument (Resolve-Path -LiteralPath $Winc).Path)"
+        if ($Cases) { $command += ' -Sections @(' + (($Cases | ForEach-Object {Quote-Argument $_}) -join ',') + ')' }
+        if ($MemoryCases) { $command += ' -MemoryCases @(' + (($MemoryCases | ForEach-Object {Quote-Argument $_}) -join ',') + ')' }
+        $command
+    }
     'installed-startup' {
         $path = Quote-Argument (Resolve-Path -LiteralPath $InstalledExecutable).ProviderPath
         $command = "& ./tools/test-installed-startup.ps1 -Executable $path -Output $argsOut -Runs $Runs"
@@ -134,7 +151,12 @@ $child = @"
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
 try {
     # Rust 的多进程桌面场景独立于 Qt 的 30 秒 --self-test 预算。
-    $timeoutMs = if ($Suite -eq 'rust') { 360000 } else { [Math]::Max(240000, $Runs * 15000) }
+    $timeoutMs = switch ($Suite) {
+        'rust' { 360000 }
+        # 每轮最多六个场景、三款程序，每个进程至少采样七秒。
+        'analysis' { 240000 + 180000 * $MemoryRuns + 6000 * $Runs }
+        default { [Math]::Max(240000, $Runs * 15000) }
+    }
     $code = [RunIsolatedUi]::Run($desktop, (Join-Path $PSHOME 'pwsh.exe'), $encoded, $root, $timeoutMs)
 } finally {
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 }

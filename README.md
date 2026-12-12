@@ -31,6 +31,8 @@ Kestrel 是一款轻量的 **Windows 11 x64 代码编辑器**。打开项目文�
 
 2026-12-12 同机测试（Windows 11、i7-12700H、相同窗口尺寸和项目）。Qt 用 Release 探针测量，Rust 用 0.1.3 候选构建。每版每场景测 40 次启动：P50 是中位数，约 95% 的样本在 P95 耗时内完成。内存取 5 次测量的中位数。
 
+[复测启动、正文显示和内存，并与 Winc 对照](docs/性能对照.md)
+
 ## 从源码构建
 
 准备 Rust MSVC 工具链、Visual Studio 2022 Build Tools（MSVC x64 和 Windows SDK）、Git 和 PowerShell 7。

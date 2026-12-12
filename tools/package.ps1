@@ -15,7 +15,7 @@ if (-not $Iscc -or -not (Test-Path -LiteralPath $Iscc)) {
 # 打包版本跟随所选工作台的源版本；Inno 的内置 Ver 则核对实际编译器。
 if ($Ui -eq 'Rust') {
     $manifest = Get-Content -LiteralPath "$root/rust-ui/Cargo.toml" -Raw
-    if ($manifest -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"$') { throw 'Rust 工作台版本未找到' }
+    if ($manifest -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$') { throw 'Rust 工作台版本未找到' }
     $appVersion = $Matches[1]
     $payload = "$root\dist\app-rust"
     $variant = @('/DRustPayload=1')

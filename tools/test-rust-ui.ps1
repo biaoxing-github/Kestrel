@@ -10,7 +10,9 @@ $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 Assert-ComparisonDesktop
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $out = [IO.Directory]::CreateDirectory((Join-Path $Output (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))).FullName
-$fixtures = [IO.Directory]::CreateDirectory((Join-Path $project ".codex\rust-ui-comparison\fixtures\$([Guid]::NewGuid().ToString('N'))")).FullName
+# 文件树按视口虚拟化。让监听用例的新文件处在首屏，不依赖历史报告目录的数量。
+$fixtureRoot = Join-Path $project '.codex\00-ui-fixtures'
+$fixtures = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot ([Guid]::NewGuid().ToString('N')))).FullName
 $utf8 = [Text.UTF8Encoding]::new($false)
 $utf8Bom = [Text.UTF8Encoding]::new($true)
 $results = [Collections.Generic.List[object]]::new()
@@ -1183,7 +1185,7 @@ Path(__file__).with_name("finished.txt").write_text("not stopped", encoding="utf
 } finally {
     $results.ToArray() | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$out\results.json" -Encoding utf8
     $fullFixtures = (Resolve-Path -LiteralPath $fixtures).ProviderPath
-    if ($fullFixtures.StartsWith((Join-Path $project '.codex\rust-ui-comparison\fixtures\'),[StringComparison]::OrdinalIgnoreCase)) {
+    if ((Split-Path $fullFixtures -Parent) -eq $fixtureRoot) {
         Remove-Item -LiteralPath $fullFixtures -Recurse
     }
     if ($scope -ne [IntPtr]::Zero) { [void][CompareWindow]::SetThreadDpiAwarenessContext($scope) }

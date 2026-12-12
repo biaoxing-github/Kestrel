@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -23,6 +24,8 @@
 #include "core/Tasks.h"
 #include "core/Workspace.h"
 #include "editor/Documents.h"
+#include "editor/Document.h"
+#include "editor/EditorView.h"
 #include "shell/MainWindow.h"
 #include "theme/ThemeApplier.h"
 #include "theme/ThemeManager.h"
@@ -85,7 +88,16 @@ int main(int argc, char** argv)
         if (workspace.root() != project) { app.exit(6); return; }
         window.show();
         git.finishStartupScan();
-        if (args.size() == 3 && !documents.open(args[2])) { app.exit(7); return; }
+        if (args.size() == 3) {
+            // 超阈值时确认框会再次打开文档；以实际激活的标签为准，避免误报取消或失败。
+            documents.open(args[2]);
+            const auto doc = documents.current();
+            if (!doc || doc->path() != QFileInfo(args[2]).absoluteFilePath()) { app.exit(7); return; }
+            const QJsonObject content{{"contentLoadedMs", bench::processAgeMs()},
+                                      {"bytes", qint64(doc->view()->sci(SCI_GETLENGTH))},
+                                      {"readOnly", doc->isReadOnly()}};
+            if (!bench::writeJson(output + ".content", content)) { app.exit(8); return; }
+        }
         instance.setReady();
     });
     (void)window.winId();
