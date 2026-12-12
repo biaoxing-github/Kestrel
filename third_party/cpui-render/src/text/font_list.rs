@@ -1,17 +1,18 @@
+// Modified by Kestrel, 2026-12-11: 支持 FontSpec::FamilyInFile。
 //! Installed fonts: family listing and lenient lookup by name.
 //!
 //! macOS asks CoreText; other platforms read the name tables of font files.
 
 use std::sync::OnceLock;
 
+use skrifa::Font;
 #[cfg(any(not(target_vendor = "apple"), test))]
 use skrifa::font::attribute::Style;
 #[cfg(any(not(target_vendor = "apple"), test))]
 use skrifa::raw::types::NameId;
-use skrifa::Font;
 
 use super::font::{glyph, load, select};
-use super::font_path::{normalize, FontFile};
+use super::font_path::{FontFile, normalize};
 
 /// An installed font family.
 ///
@@ -63,9 +64,7 @@ pub(crate) fn find_family(name: &str) -> Option<&'static FontFamily> {
     if target.is_empty() {
         return None;
     }
-    installed_fonts()
-        .iter()
-        .find(|family| normalize(&family.name) == target)
+    installed_fonts().iter().find(|family| normalize(&family.name) == target)
 }
 
 /// Sorts by name, keeping one of each normalized name.

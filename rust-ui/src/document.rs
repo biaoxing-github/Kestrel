@@ -56,7 +56,7 @@ pub(crate) fn lsp_position(line: usize, prefix: &str) -> Value {
     json!({"line":line, "character":prefix.encode_utf16().count()})
 }
 
-/// 拒绝越界或落在 UTF-16 代理对中间的服务端位置。
+/// 行后位置按 LSP 截到行末，代理对中间不是有效的字节位置。
 pub(crate) fn utf16_byte_offset(text: &str, offset: usize) -> Option<usize> {
     let mut remaining = offset;
     for (byte, ch) in text.char_indices() {
@@ -65,7 +65,7 @@ pub(crate) fn utf16_byte_offset(text: &str, offset: usize) -> Option<usize> {
         }
         remaining = remaining.checked_sub(ch.len_utf16())?;
     }
-    (remaining == 0).then_some(text.len())
+    Some(text.len())
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -162,7 +162,7 @@ mod tests {
         let text = "a🐦测试";
         assert_eq!(utf16_byte_offset(text, 2), None);
         assert_eq!(utf16_byte_offset(text, 4), Some(8));
-        assert_eq!(utf16_byte_offset(text, 6), None);
+        assert_eq!(utf16_byte_offset(text, 6), Some(text.len()));
         assert_eq!(lsp_position(7, &text[..8]), json!({"line":7,"character":4}));
     }
 

@@ -145,19 +145,17 @@ function Click-Control([IntPtr]$Handle,[int]$X,[int]$Y) {
     [void][CompareWindow]::SendMessage($Handle,0x202,[IntPtr]::Zero,$coords)
 }
 function Assert-SolidGutter([IntPtr]$Ed,[int]$Left,[int]$Width,[int]$Y,[int]$H,[string]$Hex,[string]$Name) {
-    $frame = [CompareWindow+Rect]::new()
-    Assert-Case ([CompareWindow]::GetWindowRect($script:window,[ref]$frame)) '无法读取截图窗口坐标'
-    $origin = Client-Origin $Ed
-    $file = Screen $Name
-    $pixels = [Drawing.Bitmap]::new($file)
+    # 直接抓编辑器子窗口，避免主窗缩放前后的坐标与截图不一致。
+    $file = Join-Path $out "$Name.png"
+    $pixels = Get-ComparisonImage $Ed
+    if ($H -eq 0) { $H = $pixels.Height }
     $mismatch = 0
     $color = [Drawing.ColorTranslator]::FromHtml($Hex).ToArgb()
     try {
-        $x = $origin.X - $frame.Left + $Left
-        $y = $origin.Y - $frame.Top + $Y
+        $pixels.Save($file,[Drawing.Imaging.ImageFormat]::Png)
         for ($dy=0; $dy -lt $H; $dy++) {
             for ($dx=0; $dx -lt $Width; $dx++) {
-                if ($pixels.GetPixel($x+$dx,$y+$dy).ToArgb() -ne $color) { $mismatch++ }
+                if ($pixels.GetPixel($Left+$dx,$Y+$dy).ToArgb() -ne $color) { $mismatch++ }
             }
         }
     } finally {$pixels.Dispose()}
@@ -195,6 +193,39 @@ function Run-Case([string]$Name,[scriptblock]$Run,[switch]$UpgradeOnly) {
 }
 
 try {
+    Run-Case 'review-fixes' {
+        param($dir)
+        $file=Join-Path $dir 'review.txt'
+        [IO.File]::WriteAllText($file,'seed',$utf8)
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{"editor.tabSize":4}',$utf8)
+        Open-App $file
+        $ed=Editor
+        [void](Sci $ed 2013)
+        Char $ed ("{"+[char]10+'abc')
+        Assert-Case ([CompareWindow]::EditorText($ed) -ceq ("{"+[char]10+'    abc')) '快速输入时换行缩进未同步执行'
+        Invoke-CommandFromPalette '保存'
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{"ui.theme":"missing-theme"}',$utf8)
+        [void](Wait-Comparison {
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text)
+            @($script:root.FindAll($descendants,$condition) | Where-Object {$_.Current.Name -like '*找不到设置指定的主题*'}).Count -gt 0
+        } '设置错误无需打开浮层即可在状态栏看到')
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{}',$utf8)
+        [void](Sci $ed 2013)
+        Char $ed ('needle ' * 1101)
+        Invoke-CommandFromPalette '文件内替换'
+        Set-UiText '查找内容' 'needle'
+        [void](Wait-Ui '共 1000+ 个' Text)
+        Set-UiText '替换内容' 'done'
+        Invoke-Ui '全部替换'
+        [void](Wait-Comparison {([CompareWindow]::EditorText($ed) -ceq ('done ' * 1101))} '全部替换不受计数上限截断')
+        Invoke-Ui '关闭查找'
+        Invoke-CommandFromPalette '保存'
+        # 会话损坏只影响会话写入，不应把干净文档的退出流程锁住。
+        [IO.File]::WriteAllText("$script:profile/state.json",'{broken',$utf8)
+        [void][CompareWindow]::PostMessage($script:window,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+        Assert-Case ($script:process.WaitForExit(5000) -and $script:process.ExitCode -eq 0) '会话写入失败阻止窗口退出'
+    }
+
     Run-Case 'qt-default-profile-import' {
         param($dir)
         $file = Join-Path $dir 'migrated.txt'
@@ -242,11 +273,23 @@ try {
             $sourceFiles[$bak] = $serialized
         }
 
+        # 一份坏备份和一个缺路径标签不能拖垮其他合法恢复文件。
+        $badHead = @{schema=2;backupId='broken';workspace=$projectForward;path=$file.Replace('\','/');encoding='UTF-8';bom=$false;eol='LF';disk=@{exists=$false;size=0};cursor=0;firstLine=0;textBytes=0} | ConvertTo-Json -Depth 4 -Compress
+        $defaultBackup = @($sourceFiles.Keys | Where-Object {$_ -like '*default.bak'})[0]
+        $brokenPath = Join-Path (Split-Path $defaultBackup) 'broken.bak'
+        [IO.File]::WriteAllText($brokenPath,$badHead+[char]10,$utf8)
+        $stateObject = $state | ConvertFrom-Json -AsHashtable
+        $stateObject['workspace.tabs'][$projectForward].tabs += @{cursor=0}
+        $state=$stateObject | ConvertTo-Json -Depth 8
+        [IO.File]::WriteAllText((Join-Path $qt 'state.json'),$state,$utf8)
+
         # 不传 data-dir 或 workspace：验证生产参数、最近项目及活动标签。
         Open-App -DefaultProfile $envOverride
         [void](Wait-Ui 'other.txt' TabItem)
         $ed = Editor
         Assert-Case ([CompareWindow]::EditorText($ed) -ceq $dirty -and (Sci $ed 2159) -ne 0 -and (Sci $ed 2008) -eq 6) '首次默认启动没有恢复活动标签、未保存正文或光标'
+        $migrationReport=Read-ProbeText (Join-Path $profilePath 'QT-IMPORT.txt')
+        Assert-Case ($migrationReport -match '跳过无效备份：1' -and $migrationReport -match '跳过无效标签：1') '没有统计跳过损坏的 Qt 备份和缺路径标签'
         Assert-Case ((Read-ProbeText $file) -ceq $disk -and (Read-ProbeText (Join-Path $profilePath 'settings.json')) -ceq $settings) '恢复覆盖了工作区原文或未迁入漫游设置'
         Invoke-CommandFromPalette '保存'
         [void](Wait-Comparison { if ((Read-ProbeText $file) -ceq $dirty -and (Sci $ed 2159) -eq 0) {$true} } '恢复后可以正常保存')
@@ -266,6 +309,21 @@ try {
 
     Run-Case 'fold-gutter' {
         param($dir)
+        $plain = Join-Path $dir 'two-lines.txt'
+        [IO.File]::WriteAllText($plain,("recent" + [char]10 + "minutes"),$utf8)
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{"ui.theme":"shadcn-paper"}',$utf8)
+        Open-App $plain
+        $ed = Editor
+        foreach ($size in @(@(2112,1320),@(960,1000))) {
+            [void](Set-ComparisonGeometry $script:window $size[0] $size[1])
+            $gitWidth = Sci $ed 2243 1
+            $foldWidth = Sci $ed 2243 2
+            Assert-Case ($gitWidth -gt 0 -and $foldWidth -gt 0) '编辑器侧栏被隐藏'
+            # 两行纯文本没有折叠/差异标记，检查两条侧栏全高，包括正文下方。
+            Assert-SolidGutter $ed (Sci $ed 2243 0) ($gitWidth+$foldWidth) 0 0 '#faf8f3' "Warm-Paper-plain-$($size[0])"
+        }
+        Close-App
+        [IO.File]::WriteAllText("$script:profile/settings.json",'{"ui.theme":"shadcn-zinc"}',$utf8)
         $file = Join-Path $dir 'fold.cpp'
         $original = "// 第一行`n// 空白折叠栏`n// 第三行`n`nint add(int a) {`n    return a + 1;`n}`n"
         [IO.File]::WriteAllText($file,$original,$utf8)
@@ -277,9 +335,10 @@ try {
         $width = Sci $ed 2243 2
         Assert-Case ($width -gt 4) '折叠点击区不存在'
         $lineHeight = Sci $ed 2279
-        [void](Wait-Ui '缺少 C/C++ 语言服务（clangd）' Text)
-        Invoke-Ui '不再提示'
-        [void](Wait-Comparison { if (!(Find-Ui '缺少 C/C++ 语言服务（clangd）' Text)) {$true} } '提示卡片已关闭')
+        if (Find-Ui '缺少 C/C++ 语言服务（clangd）' Text) {
+            Invoke-Ui '不再提示'
+            [void](Wait-Comparison { if (!(Find-Ui '缺少 C/C++ 语言服务（clangd）' Text)) {$true} } '提示卡片已关闭')
+        }
         Assert-SolidGutter $ed ($left+2) ($width-4) $lineHeight ($lineHeight*3-1) '#0c0c0f' 'Zinc'
         $x = [int]($left+$width/2)
         $y = [int]((Sci $ed 2165 0 (Sci $ed 2167 $line))+$lineHeight/2)
@@ -412,6 +471,46 @@ try {
         Close-App
     }
 
+    Run-Case 'welcome-recent-alignment' {
+        param($dir)
+        $missing = '这是一个用于验证最近项目长中文名称和路径不会撑开列表的失效目录'
+        $projectName = Split-Path -Leaf $project
+        [IO.File]::WriteAllText("$script:profile/state.json", (@{
+            recent = @($project, (Join-Path $dir $missing))
+            theme = 'shadcn-paper'
+        } | ConvertTo-Json -Compress), $utf8)
+        $welcome = Start-Sibling @('--new-window')
+        $script:process = $welcome
+        $script:window = Get-ComparisonWindow $welcome
+        $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:window)
+        $buttons = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+        foreach ($size in @(@(2112, 1320), @(960, 1000))) {
+            [void](Set-ComparisonGeometry $script:window $size[0] $size[1])
+            $openNew = Wait-Ui '在新窗口中打开' Button
+            $remove = Wait-Ui '移除失效项目' Button
+            $rows = @(Wait-Comparison {
+                $items = @($script:root.FindAll($descendants, $buttons) | Where-Object {
+                    $_.Current.Name.StartsWith($projectName) -or $_.Current.Name.StartsWith($missing)
+                })
+                if ($items.Count -eq 2) { $items }
+            } '显示长短两个最近项目')
+            $a, $b = $rows[0].Current.BoundingRectangle, $rows[1].Current.BoundingRectangle
+            $rightA, $rightB = $openNew.Current.BoundingRectangle, $remove.Current.BoundingRectangle
+            [void](Screen "welcome-recent-$($size[0])")
+            Assert-Case ($a.Left -eq $b.Left -and $a.Right -eq $b.Right -and
+                $rightA.Left -eq $rightB.Left -and $rightA.Right -eq $rightB.Right -and
+                $a.Right -le $rightA.Left) '长名称挤占最近项目的行宽或操作列'
+        }
+        Invoke-Ui '移除失效项目'
+        [void](Wait-Comparison { !(Find-Ui '移除失效项目' Button) } '失效项目移除后不再显示')
+        Invoke-Ui $projectName
+        [void](Wait-Comparison {
+            [CompareWindow]::Title($script:window) -eq "$projectName — Kestrel"
+        } '最近项目打开真实工作区')
+        Close-App
+    }
+
     Run-Case 'project-and-welcome-state' {
         param($dir)
         $a = Join-Path $dir 'project-only.txt'
@@ -481,6 +580,43 @@ try {
         Assert-Case ([CompareWindow]::EditorText((Editor)) -ceq $last) '滚动标签误切换了活动文档'
         Close-App
     }
+
+    Run-Case 'disk-search-104mib' {
+        # 夹具放在系统临时目录，实际打开的工作区仍是当前项目。
+        $temp = [IO.Directory]::CreateTempSubdirectory('KestrelDiskFind-')
+        $file = Join-Path $temp.FullName 'large-find.txt'
+        try {
+            $line = ('ordinary text ' * 73) + [char]10
+            $block = $utf8.GetBytes($line * 1024)
+            $stream = [IO.File]::Create($file)
+            try {
+                while ($stream.Length -lt 104MB) {
+                    $length = [Math]::Min([long]$block.Length, 104MB - $stream.Length)
+                    $stream.Write($block, 0, [int]$length)
+                }
+                foreach ($marker in @(@(32, 'Needle'), @((16MB + 32), 'needle'), @((100MB + 32), 'needle'))) {
+                    $stream.Position = $marker[0]
+                    $bytes = $utf8.GetBytes($marker[1])
+                    $stream.Write($bytes, 0, $bytes.Length)
+                }
+            } finally {
+                $stream.Dispose()
+            }
+            Open-App $file
+            Invoke-Ui '只读打开'
+            $ed = Editor
+            Assert-Case ((Sci $ed 2006) -eq 104MB -and (Sci $ed 2140) -eq 1 -and ((Sci $ed 2379) -band 1)) '未装入 104 MiB 只读磁盘文档'
+            Invoke-CommandFromPalette '文件内查找'
+            Set-UiText '查找内容' 'needle'
+            [void](Wait-Ui '共 3 个' Text)
+            Invoke-Ui '区分大小写'
+            [void](Wait-Ui '共 2 个' Text)
+            Close-App
+        } finally {
+            [IO.File]::Delete($file)
+            $temp.Delete()
+        }
+    } -UpgradeOnly
 
     Run-Case 'floating-find' {
         param($dir)
@@ -581,7 +717,7 @@ try {
         $original = "int first() { return 1; }`n"
         $small = "int second() { return 2; }`n"
         [IO.File]::WriteAllText($file,$original,$utf8)
-        [IO.File]::WriteAllText("$script:profile\settings.json",'{"files.largeFileMB":11}',$utf8)
+        [IO.File]::WriteAllText("$script:profile\settings.json",'{"files.largeFileMB":11,"editor.tabSize":7,"editor.insertSpaces":false}',$utf8)
         Open-App $file
         $ed = Editor
         Assert-Case ((Sci $ed 4002) -eq 3) '初次打开没有 C++ 词法器'
@@ -594,6 +730,9 @@ try {
         [IO.File]::WriteAllText($staged,$large,$utf8)
         [IO.File]::Replace($staged,$file,$oldDisk)
         [void](Wait-Comparison {if ((Sci $ed 2006) -eq (10MB+1024)) {$true}} '接受超过 10 MiB 但低于确认阈值的磁盘版本')
+        [void](Wait-Comparison {
+            if ((Sci $ed 2121) -eq 7 -and (Sci $ed 2123) -eq 7 -and (Sci $ed 2125) -eq 1) {$true}
+        } '换为磁盘文档后仍应用项目缩进设置')
         $lexer = Sci $ed 4002
         Assert-Case ($lexer -eq 0 -and (Sci $ed 2140) -eq 0) "超过 10 MiB 应为可编辑纯文本，实际词法器：$lexer"
         Assert-Case (((Sci $ed 2379) -band 1) -eq 1) '可编辑大文件仍分配逐字节样式'

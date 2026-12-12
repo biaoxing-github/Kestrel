@@ -26,9 +26,23 @@ Scintilla 的 `src/{CellBuffer,Document}.{h,cxx}` 和 `ScintillaBase.cxx` 增加
 
 独立 `kestrel-largefile-probe` 已验证输入撤销、缩小保存真实着色与重做、跨阈值重载、确认只读。完整 Qt 自检本轮未执行，详情见 `verification.md`；对照与性能证据在 `.codex/rust-ui-comparison/worktree/docs/Rust界面对照.md`。
 
+### 折叠栏纯色绘制补丁（2026-12-12，Devil）
+
+`scintilla/src/MarginView.cxx`：主题将两种折叠栏背景色设为同一颜色时，用纯色填充取代 8×8 位图平铺；双色折叠栏仍沿用上游绘制。未改变折叠标记和命中区。保留原版权和许可证。
+
 ### 大文件磁盘存储与稀疏行索引（2026-12-11，Devil）
 
 `DiskText` 通过 1 MiB 滑动映射读取不可变 UTF-8 快照；正文编辑由 Scintilla 字节片段及其既有撤销记录承载。`DiskLines` 对未编辑原文每 64 行记录行检查点，并以约 64 KiB 的字节检查点缩短长行回扫。补丁保留 Scintilla 5.6.9 原许可证，仅借鉴 Winc 的设计，不复制应用源码。两端沿用 10 MiB 纯文本和独立大文件确认策略；超长行不按 Winc 的行长上限截断。兼容与性能证据见项目 `verification.md`。
+
+## Rust 工作台
+
+| 依赖 | 固定版本 / 来源 | 许可 | 用途 |
+| --- | --- | --- | --- |
+| CPUI / cpui-render / cpui-icons | 0.2.0；https://github.com/DEEIX-AI/cpui/tree/v0.2.0 | Apache-2.0 | cpui/cpui-icons 为 Cargo 原样依赖；cpui-render vendor 到同名目录并保留 LICENSE/NOTICE，新增指定文件内匹配字体族的请求，避免默认 Windows 字体全库枚举。`licenses/cpui-0.2.0/{LICENSE,NOTICE}` 保留渲染层的 Winc 来源及商标说明 |
+| resvg / usvg | 0.45.1；https://github.com/linebender/resvg/tree/v0.45.1 | Apache-2.0 OR MIT | 转换现有 SVG 图标，不新增图标风格；`licenses/resvg-0.45.1/{LICENSE-APACHE,LICENSE-MIT}` |
+| winit（传递） | 0.30.13；https://github.com/rust-windowing/winit/tree/v0.30.13 | Apache-2.0 | CPUI 窗口/事件依赖；`licenses/winit-0.30.13/LICENSE` |
+
+本地字体补丁见 [cpui-render/KESTREL-PATCH.md](cpui-render/KESTREL-PATCH.md)。Winc v0.2.719 的 GPL-3.0-or-later 应用仅作为研究参考；与 CPUI 渲染层的 Apache-2.0 许可分开。
 
 ## 构建期下载
 

@@ -1,3 +1,4 @@
+// Modified by Kestrel, 2026-12-11: 支持 FontSpec::FamilyInFile。
 //! Glyph outlines, for text drawn as vector paths (such as text in SVG images).
 //!
 //! A request lists fonts as a [`FontSet`](crate::FontSet) does; characters they lack go to the
@@ -12,9 +13,9 @@ use skrifa::{DrawMemory, ScalerFont};
 use zeno::{Command, PathData, Point};
 
 use crate::text::font::{
-    actual_style, built_in, fallback_files, font_for_char, italic_candidates, Face,
+    Face, actual_style, built_in, fallback_files, font_for_char, italic_candidates,
 };
-use crate::text::font_path::{resolve_face, resolve_name, FontFile};
+use crate::text::font_path::{FontFile, resolve_face, resolve_name};
 use crate::text::system_outline::GlyphPath;
 use crate::{FontSpec, FontWeight};
 
@@ -370,14 +371,13 @@ impl Inner {
                 FontSpec::Name(name) => try_one(self, Wanted::Name(name.trim())),
                 FontSpec::Path(path) => try_one(self, Wanted::Path(path)),
                 #[cfg(not(target_vendor = "apple"))]
-                FontSpec::FamilyInFile { .. } => spec
-                    .resolve()
-                    .and_then(|file| try_one(self, Wanted::File(&file))),
+                FontSpec::FamilyInFile { .. } => {
+                    spec.resolve().and_then(|file| try_one(self, Wanted::File(&file)))
+                }
                 FontSpec::Bytes(bytes) => try_one(self, Wanted::Bytes(bytes)),
-                FontSpec::Generic(family) => family
-                    .names()
-                    .iter()
-                    .find_map(|name| try_one(self, Wanted::Name(name))),
+                FontSpec::Generic(family) => {
+                    family.names().iter().find_map(|name| try_one(self, Wanted::Name(name)))
+                }
             };
             if found.is_some() {
                 return found;
@@ -441,8 +441,7 @@ impl Inner {
             self.faces.push(face);
             self.faces.len() - 1
         });
-        self.lookup
-            .push((wanted.remembered(), weight, italic, found));
+        self.lookup.push((wanted.remembered(), weight, italic, found));
         found
     }
 
@@ -528,9 +527,7 @@ impl Inner {
             drawn.map(|()| path.data().commands().map(transform).collect());
         let glyph = outline.map(|outline| OutlineGlyph { outline, advance });
         let size = std::mem::size_of::<Option<OutlineGlyph>>()
-            + glyph
-                .as_ref()
-                .map_or(0, |g| g.outline.len() * std::mem::size_of::<Command>());
+            + glyph.as_ref().map_or(0, |g| g.outline.len() * std::mem::size_of::<Command>());
         if self.bytes + size > GLYPH_CACHE_BYTES {
             self.glyphs = HashMap::new();
             self.bytes = 0;

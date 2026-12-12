@@ -60,35 +60,47 @@ impl DiskSnapshot {
     }
 }
 
-/// 先复制原始字节以固定版本，再探测并流式解码；不截断长行或文件尾。
+/// 复制源文件的同时探测编码；只有需要转码时才读取固定快照的第二遍。
 pub fn read(path: &str) -> Result<DiskSnapshot> {
     let mut source = File::open(path).with_context(|| format!("打开 {path} 失败"))?;
     let mut raw = tempfile::NamedTempFile::new()?;
-    std::io::copy(&mut source, raw.as_file_mut())?;
-    let mut bytes = vec![0u8; 65536];
     let file = raw.as_file_mut();
-    file.rewind()?;
-    let n = file.read(&mut bytes)?;
-    let detected = Encoding::for_bom(&bytes[..n]);
+    let mut bytes = vec![0u8; 65536];
+    let mut prefix = Vec::with_capacity(8192);
+    Read::by_ref(&mut source)
+        .take(8192)
+        .read_to_end(&mut prefix)?;
+    let detected = Encoding::for_bom(&prefix);
     let utf16 = detected.is_some_and(|(enc, _)| enc == UTF_16LE || enc == UTF_16BE);
     ensure!(
-        utf16 || !bytes[..n.min(8192)].contains(&0),
+        utf16 || !prefix.contains(&0),
         "二进制文件不按文本打开：{path}"
     );
     let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
-    file.rewind()?;
     let mut utf8_valid = true;
     let mut utf8_pending = Vec::with_capacity(4);
+    let mut joined = Vec::new();
     let mut raw_eol = None;
     let mut raw_pending_cr = false;
+    let mut source = std::io::Cursor::new(prefix).chain(source);
     loop {
-        let n = file.read(&mut bytes)?;
-        detector.feed(&bytes[..n], n == 0);
-        if utf8_valid && n != 0 {
-            let mut input = Vec::with_capacity(utf8_pending.len() + n);
-            input.extend_from_slice(&utf8_pending);
-            input.extend_from_slice(&bytes[..n]);
-            match std::str::from_utf8(&input) {
+        let n = source.read(&mut bytes)?;
+        let chunk = &bytes[..n];
+        detector.feed(chunk, n == 0);
+        if n == 0 {
+            break;
+        }
+        file.write_all(chunk)?;
+        if utf8_valid {
+            let input = if utf8_pending.is_empty() {
+                chunk
+            } else {
+                joined.clear();
+                joined.extend_from_slice(&utf8_pending);
+                joined.extend_from_slice(chunk);
+                &joined
+            };
+            match std::str::from_utf8(input) {
                 Ok(_) => utf8_pending.clear(),
                 Err(error) if error.error_len().is_none() => {
                     utf8_pending.clear();
@@ -101,7 +113,7 @@ pub fn read(path: &str) -> Result<DiskSnapshot> {
             }
         }
         if raw_eol.is_none() {
-            for &ch in &bytes[..n] {
+            for &ch in chunk {
                 if raw_pending_cr {
                     raw_eol = Some(if ch == b'\n' { 0 } else { 1 });
                     break;
@@ -113,9 +125,6 @@ pub fn read(path: &str) -> Result<DiskSnapshot> {
                     break;
                 }
             }
-        }
-        if n == 0 {
-            break;
         }
     }
     // 与小文件相同：BOM 优先，否则完整 UTF-8 优先，再采用同一探测器。

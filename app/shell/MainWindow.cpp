@@ -1581,6 +1581,17 @@ void MainWindow::activateFromExternalOpen()
         m_welcomePage->setFocus();
 }
 
+// 只读取补全词，不申请磁盘文档的整段连续字符指针。
+static QString completionPrefix(EditorView* view, sptr_t start, sptr_t end)
+{
+    QByteArray bytes(qsizetype(end - start), Qt::Uninitialized);
+    if (!bytes.isEmpty()) {
+        Sci_TextRangeFull range{{Sci_Position(start), Sci_Position(end)}, bytes.data()};
+        view->sci(SCI_GETTEXTRANGEFULL, 0, sptr_t(&range));
+    }
+    return QString::fromUtf8(bytes);
+}
+
 QPoint MainWindow::editorAnchorForBytePos(EditorView* view, int bytePos, int& lineHeight) const
 {
     const int line = int(view->sci(SCI_LINEFROMPOSITION, bytePos));
@@ -1607,8 +1618,7 @@ void MainWindow::onLspCompletionReady(quint64 req, Document* doc, int version, c
 
     QString prefix;
     if (cursor > startByte) {
-        const auto* buf = reinterpret_cast<const char*>(view->sci(SCI_GETCHARACTERPOINTER));
-        prefix = QString::fromUtf8(buf + startByte, int(cursor - startByte));
+        prefix = completionPrefix(view, startByte, cursor);
     }
 
     int lineHeight = 18;
@@ -2901,8 +2911,7 @@ void MainWindow::syncCompletionOnDocumentChange(Document* doc)
         return;
     }
 
-    const auto* buf = reinterpret_cast<const char*>(view->sci(SCI_GETCHARACTERPOINTER));
-    const QString prefix = QString::fromUtf8(buf + startByte, int(cursor - startByte));
+    const QString prefix = completionPrefix(view, startByte, cursor);
     for (const QChar ch : prefix) {
         if (!ch.isLetterOrNumber() && ch != QLatin1Char('_')) {
             m_completionPopup->hidePopup(false);

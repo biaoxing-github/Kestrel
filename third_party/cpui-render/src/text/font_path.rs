@@ -1,3 +1,4 @@
+// Modified by Kestrel, 2026-12-11: 支持 FontSpec::FamilyInFile。
 //! Font file lookup by name: CoreText on Apple platforms, fontconfig on Linux, and file names in
 //! the usual font directories otherwise. Each `unsafe` block has a `// SAFETY:` comment.
 
@@ -135,9 +136,7 @@ impl FontSpec {
     /// ```
     pub fn check(&self) -> Result<(), FontError> {
         let file = self.resolve().ok_or(FontError::NotFound)?;
-        crate::text::font::Face::open(&file)
-            .map(drop)
-            .ok_or(FontError::Unsupported)
+        crate::text::font::Face::open(&file).map(drop).ok_or(FontError::Unsupported)
     }
 
     /// Resolves to a font file; `None` if the path is not a file or the name is unknown, in which
@@ -278,9 +277,7 @@ fn resolve_file_name(name: &str) -> Option<FontFile> {
         return found.clone();
     }
     let found = by_file_name(font_index(), name);
-    lock()
-        .get_or_insert_with(HashMap::new)
-        .insert(key, found.clone());
+    lock().get_or_insert_with(HashMap::new).insert(key, found.clone());
     found
 }
 
@@ -298,13 +295,8 @@ pub(super) fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<Fo
     if target.is_empty() {
         return None;
     }
-    let mut matches = index
-        .iter()
-        .filter(|(stem, _)| stem.starts_with(&target))
-        .peekable();
-    let first = matches
-        .peek()
-        .map(|(_, path)| FontFile::first(path.clone()));
+    let mut matches = index.iter().filter(|(stem, _)| stem.starts_with(&target)).peekable();
+    let first = matches.peek().map(|(_, path)| FontFile::first(path.clone()));
     let mut best = None;
     for (_, path) in matches.filter(|(_, path)| is_font_file(path)) {
         let Some(data) = load(path) else {
@@ -338,9 +330,7 @@ pub(super) fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<Fo
 #[cfg(any(not(target_vendor = "apple"), test))]
 pub(super) fn is_font_file(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["ttf", "otf", "ttc", "otc"]
-            .iter()
-            .any(|known| e.eq_ignore_ascii_case(known))
+        ["ttf", "otf", "ttc", "otc"].iter().any(|known| e.eq_ignore_ascii_case(known))
     })
 }
 
@@ -423,8 +413,8 @@ pub(crate) fn apple_font_for_char(c: char) -> Option<FontFile> {
 mod apple {
     use objc2_core_foundation::{CFArray, CFRange, CFRetained, CFString, CFURL};
     use objc2_core_text::{
-        kCTFontNameAttribute, kCTFontURLAttribute, CTFont, CTFontDescriptor,
-        CTFontManagerCopyAvailableFontFamilyNames, CTFontSymbolicTraits,
+        CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontSymbolicTraits,
+        kCTFontNameAttribute, kCTFontURLAttribute,
     };
 
     use super::{FaceMatch, FontFile};

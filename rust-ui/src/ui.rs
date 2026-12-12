@@ -233,7 +233,7 @@ impl Workbench {
             ui.close_window();
             return;
         }
-        let pal = self.palette().clone();
+        let pal = self.prefs.palettes[self.prefs.theme].clone();
         icons::begin_frame(ui, &pal.id);
         if let Some(parent) = parent {
             self.editor_for_frame(parent, ui.waker());
@@ -1141,22 +1141,43 @@ impl Workbench {
                             }
                             for path in recents {
                                 ui.key(path, |ui| {
-                                    ui.container(Style::row().w_fill().items_center().gap(2))
+                                    ui.container(Style::row().w_fill().items_center().gap(4))
                                         .children(|ui| {
-                                            let visible = path.is_dir();
-                                            let row = ui
-                                                .button(format!(
-                                                    "{}  {}",
-                                                    label(path),
-                                                    path_text(path)
-                                                ))
-                                                .ghost()
-                                                .small()
-                                                .w_fill()
-                                                .icon(Icon::Folder)
-                                                .tooltip(path_text(path))
-                                                .response();
-                                            if row.clicked() {
+                                            let name = label(path);
+                                            let detail = path_text(path);
+                                            let visible = self.recent_dirs.contains(path);
+                                            // 文字只在列内省略，不参与行宽和右侧操作列的计算。
+                                            let clicked = ui
+                                                .container(Style::stack().w_fill().h(28).rounded(4))
+                                                .hover(|s| s.bg(pal.c("ghost-hover")))
+                                                .children(|ui| {
+                                                    ui.container(
+                                                        Style::row()
+                                                            .fill()
+                                                            .items_center()
+                                                            .px(8)
+                                                            .gap(8),
+                                                    )
+                                                    .children(|ui| {
+                                                        icons::draw(
+                                                            ui,
+                                                            "folder",
+                                                            pal.c("icon-secondary"),
+                                                            14,
+                                                        );
+                                                        ui.text(&name)
+                                                            .w(command_width * 0.42)
+                                                            .text_size(12.5)
+                                                            .truncate();
+                                                        ui.text(&detail)
+                                                            .w_fill()
+                                                            .text_size(11)
+                                                            .text_color(pal.c("fg-muted"))
+                                                            .truncate();
+                                                    });
+                                                    action_region(ui, &name, &detail)
+                                                });
+                                            if clicked {
                                                 open = Some(path.clone());
                                             }
                                             if visible
@@ -1253,6 +1274,10 @@ impl Workbench {
         let count = self.find.hits.len();
         let selection = if self.find.query.is_empty() {
             String::new()
+        } else if self.find.counting() {
+            "查找中…".to_owned()
+        } else if count > crate::workbench::FIND_LIMIT {
+            format!("共 {}+ 个", crate::workbench::FIND_LIMIT)
         } else if count == 0 {
             "无结果".to_owned()
         } else if self.find.selected == 0 {
@@ -1448,7 +1473,7 @@ impl Workbench {
                             self.execute(ui, Cmd::TaskStop);
                         }
                     });
-                let services = self.services.as_ref().unwrap();
+                let services = self.services.as_ref().expect("绘制前已初始化后台服务");
                 self.terminals.draw(ui, pal, &services.terminals);
             }
         });
@@ -1515,15 +1540,7 @@ impl Workbench {
                 }
                 sep(ui);
             }
-            let mut errors = 0;
-            let mut warnings = 0;
-            for issue in self.diagnostics.values().flatten() {
-                if issue["severity"] == 1 {
-                    errors += 1;
-                } else {
-                    warnings += 1;
-                }
-            }
+            let (errors, warnings) = self.diagnostic_counts;
             if ui
                 .button(format!("{errors} 错误 · {warnings} 警告"))
                 .ghost()
@@ -1638,27 +1655,32 @@ impl Workbench {
             return;
         }
         let terminal = self.drawer == Some(Drawer::Term) && self.terminals.is_focused();
-        let command = commands::ALL
-            .iter()
-            .find(|cmd| {
-                (!terminal
-                    || !matches!(
-                        cmd.cmd,
-                        Cmd::TaskPalette
-                            | Cmd::Definition
-                            | Cmd::Complete
-                            | Cmd::Format
-                            | Cmd::Find
-                            | Cmd::Replace
-                            | Cmd::Comment
-                            | Cmd::Occurrence
-                            | Cmd::Wrap
-                    ))
-                    && cmd
-                        .shortcut(&self.prefs.values)
-                        .is_some_and(|s| ui.shortcut_pressed(s))
-            })
-            .map(|c| c.cmd);
+        let editor = self
+            .active()
+            .and_then(|t| t.editor.as_ref())
+            .is_some_and(|view| view.focused());
+        let command = self.bindings.iter().find_map(|&(cmd, shortcut, _)| {
+            let editing = matches!(
+                cmd,
+                Cmd::Definition | Cmd::Complete | Cmd::Format | Cmd::Comment | Cmd::Occurrence
+            );
+            let terminal_blocked = matches!(
+                cmd,
+                Cmd::TaskPalette
+                    | Cmd::Definition
+                    | Cmd::Complete
+                    | Cmd::Format
+                    | Cmd::Find
+                    | Cmd::Replace
+                    | Cmd::Comment
+                    | Cmd::Occurrence
+                    | Cmd::Wrap
+            );
+            ((!editing || editor)
+                && (!terminal || !terminal_blocked)
+                && ui.shortcut_pressed(shortcut))
+            .then_some(cmd)
+        });
         if let Some(action) = command {
             self.execute(ui, action);
         }
@@ -1891,8 +1913,11 @@ impl Workbench {
                         }
                         "import" => {
                             let result = self.prefs.import(&path);
-                            if self.result(result).is_some() {
+                            if let Some(warning) = self.result(result) {
                                 self.choose_theme(self.prefs.theme);
+                                if !warning.is_empty() {
+                                    self.message(warning);
+                                }
                             }
                         }
                         "lsp-path" => self.set_lsp_path(path),

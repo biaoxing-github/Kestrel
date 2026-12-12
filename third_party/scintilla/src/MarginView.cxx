@@ -478,12 +478,15 @@ void MarginView::PaintMargin(Surface *surface, Sci::Line topLine, PRectangle rc,
 
 			if (marginStyle.style != MarginType::Number) {
 				if (marginStyle.ShowsFolding()) {
-					// Required because of special way brush is created for selection margin
-					// Ensure patterns line up when scrolling with separate margin view
-					// by choosing correctly aligned variant.
-					const bool invertPhase = static_cast<int>(ptOrigin.y) & 1;
-					surface->FillRectangle(rcOneMargin,
-						invertPhase ? *pixmapSelPattern : *pixmapSelPatternOffset1);
+					// 同色主题直接填充，不让 Windows 图案刷把 8×8 位图铺到整栏。
+					if (vs.foldmarginColour && vs.foldmarginColour == vs.foldmarginHighlightColour) {
+						surface->FillRectangle(rcOneMargin, *vs.foldmarginColour);
+					} else {
+						// 使用双色图案时保持滚动前后的图案相位对齐。
+						const bool invertPhase = static_cast<int>(ptOrigin.y) & 1;
+						surface->FillRectangle(rcOneMargin,
+							invertPhase ? *pixmapSelPattern : *pixmapSelPatternOffset1);
+					}
 				} else {
 					ColourRGBA colour;
 					switch (marginStyle.style) {
@@ -522,4 +525,3 @@ void MarginView::PaintMargin(Surface *surface, Sci::Line topLine, PRectangle rc,
 }
 
 }
-

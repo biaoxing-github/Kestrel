@@ -2322,13 +2322,13 @@ namespace {
 // Equivalent of memchr over the split view
 ptrdiff_t SplitFindChar(const SplitView &view, size_t start, size_t length, int ch) noexcept {
 	if (view.provider) {
-		// 分块搜索不触发全文指针，匹配本身仍通过统一字符访问支持跨片段结果。
-		std::array<char, 65536> bytes;
+		// 直接扫描映射窗口或编辑片段，不为每个首字节候选复制数据。
 		while (length) {
-			const auto count = std::min(length, bytes.size());
-			view.provider->GetCharRange(bytes.data(), start, count);
-			const char *match = static_cast<const char *>(memchr(bytes.data(), ch, count));
-			if (match) return start + (match - bytes.data());
+			Sci::Position available;
+			const auto *data = view.provider->DiskCharsAt(start, available);
+			const auto count = std::min(length, static_cast<size_t>(available));
+			const char *match = static_cast<const char *>(memchr(data, ch, count));
+			if (match) return start + (match - data);
 			start += count; length -= count;
 		}
 		return -1;

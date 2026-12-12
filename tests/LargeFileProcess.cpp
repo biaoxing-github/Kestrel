@@ -148,6 +148,8 @@ int main(int argc, char** argv) {
         require(mixedDoc != nullptr, "open mixed fixture");
         auto* mixedView = mixedDoc->view();
         require(mixedView->sci(SCI_POSITIONFROMLINE, 1) == boundary + 2 &&
+                mixedView->sci(SCI_LINEFROMPOSITION, boundary + 1) == 0 &&
+                mixedView->sci(SCI_LINEFROMPOSITION, boundary + 2) == 1 &&
                 mixedView->sci(SCI_POSITIONFROMLINE, 2) == boundary + 7 &&
                 mixedView->sci(SCI_POSITIONFROMLINE, 3) == boundary + 13, "mixed sparse boundaries");
         mixedView->sci(SCI_INSERTTEXT, boundary + 4, sptr_t("A\nB"));
@@ -158,6 +160,66 @@ int main(int argc, char** argv) {
         require(mixedView->sci(SCI_POSITIONFROMLINE, 3) == boundary + 13, "undo restores mixed sparse lines");
         checks.append("窗口边界 CRLF、混合换行、跨片段反向正则和撤销");
         documents.close(mixedDoc);
+        // 用同样的 104 MiB 夹具对比磁盘文档优化前后。
+        if (qEnvironmentVariableIsSet("KESTREL_DISK_BENCH")) {
+            const auto bigPath = files.path() + "/bench.txt";
+            constexpr int rows = 106496;
+            auto row = QByteArray(1023, 'x') + '\n';
+            row[0] = 'N';
+            auto data = row.repeated(rows);
+            for (int line = 0; line < rows; line += 64) data.replace(line * 1024, 6, "Needle");
+            put(bigPath, data);
+            data = {};
+            QElapsedTimer timer;
+            timer.start();
+            auto* big = documents.open(bigPath, Documents::Mode::ForceReadOnly);
+            require(big && big->view()->sci(SCI_ISDISKDOCUMENT), "benchmark disk document");
+            auto* sci = big->view();
+            const auto opened = timer.restart();
+            const auto size = sci->sci(SCI_GETLENGTH);
+            int found = 0;
+            sci->sci(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE);
+            for (sptr_t at = 0; at < size;) {
+                sci->sci(SCI_SETTARGETRANGE, at, size);
+                const auto match = sci->sci(SCI_SEARCHINTARGET, 6, sptr_t("Needle"));
+                if (match < 0) break;
+                require(match == sptr_t(found) * 65536, "match position");
+                ++found;
+                at = match + 6;
+            }
+            require(found == rows / 64, "match count");
+            const auto search = timer.restart();
+            for (int i = 0; i < 1024; ++i) {
+                const int line = (i * 7919) % rows;
+                require(sci->sci(SCI_LINEFROMPOSITION, line * 1024 + 511) == line, "position to line");
+            }
+            const auto lookup = timer.restart();
+            for (int i = 0; i < 128; ++i) {
+                const int line = (i * 7919) % rows;
+                sci->sci(SCI_GOTOLINE, line);
+                require(sci->sci(SCI_GETCURRENTPOS) == line * 1024, "jump position");
+            }
+            const auto jump = timer.restart();
+            for (int i = 0; i < 128; ++i) sci->sci(SCI_SETFIRSTVISIBLELINE, i * 727);
+            const auto scroll = timer.restart();
+            // 只为测量共享索引的撤销路径，在夹具控件中解开只读。
+            sci->sci(SCI_SETREADONLY, false);
+            sci->sci(SCI_SELECTALL);
+            sci->sci(SCI_CLEAR);
+            require(sci->sci(SCI_GETLENGTH) == 0, "select all and delete");
+            sci->sci(SCI_UNDO);
+            const auto undo = timer.restart();
+            require(sci->sci(SCI_GETLENGTH) == size, "full undo size");
+            for (int i = 0; i < 1024; ++i) {
+                const int line = (i * 7919) % rows;
+                require(sci->sci(SCI_POSITIONFROMLINE, line) == line * 1024, "full undo line position");
+            }
+            checks.append(QJsonObject{{"size", int(size)}, {"matches", found},
+                {"openMs", opened}, {"searchMs", search}, {"lookupMs", lookup},
+                {"jumpMs", jump}, {"scrollDispatchMs", scroll}, {"deleteUndoMs", undo},
+                {"postUndoLookupMs", timer.elapsed()}});
+            documents.close(big);
+        }
         drain(session);
     } catch (const std::exception& e) { failure = QString::fromUtf8(e.what()); }
     QFile result(app.arguments().at(2));

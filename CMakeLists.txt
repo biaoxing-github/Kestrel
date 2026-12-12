@@ -58,3 +58,6 @@ target_link_libraries(kestrel-qt-baseline PRIVATE Qt6::Widgets)
 # 大文件回归复用真实产品对象，不访问共享剪贴板。
 qt_add_executable(kestrel-largefile-probe WIN32 tests/LargeFileProcess.cpp)
 target_link_libraries(kestrel-largefile-probe PRIVATE kestrel_app)
+# 启动/内存探针在 QApplication 前隔离配置；产品不承载采样专用参数。
+qt_add_executable(kestrel-startup-probe WIN32 tests/StartupProcess.cpp)
+target_link_libraries(kestrel-startup-probe PRIVATE kestrel_app)

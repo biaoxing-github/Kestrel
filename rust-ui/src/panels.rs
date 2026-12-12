@@ -166,6 +166,7 @@ impl TerminalPanel {
                         return;
                     };
                     let cols = usize::from(frame.cols);
+                    let bg = pal.c("term-bg");
                     for (i, cell) in frame.cells.iter().enumerate() {
                         let x = 6.0 + (i % cols) as f32 * width;
                         let y = 4.0 + (i / cols) as f32 * height;
@@ -175,7 +176,7 @@ impl TerminalPanel {
                         let box_ = Rect::new(x, y, width, height);
                         if cell.selected {
                             p.rect(box_, pal.c("bg-selection"));
-                        } else if argb(cell.bg) != pal.c("term-bg") {
+                        } else if argb(cell.bg) != bg {
                             p.rect(box_, argb(cell.bg));
                         }
                         if let Some(ch) = char::from_u32(cell.ch)

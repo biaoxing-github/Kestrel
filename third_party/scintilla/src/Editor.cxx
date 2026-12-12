@@ -31,6 +31,7 @@
 #include <thread>
 #include <future>
 
+#include "Scintilla.h"
 #include "ScintillaTypes.h"
 #include "ScintillaMessages.h"
 #include "ScintillaStructures.h"
@@ -6282,7 +6283,7 @@ sptr_t Editor::BytesResult(Scintilla::sptr_t lParam, std::string_view sv) noexce
 
 sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
 	// 私有消息不进入上游生成的枚举；失败保持现有文档不变，由动作入口报告。
-	if (static_cast<unsigned int>(iMessage) == 50001) {
+	if (static_cast<unsigned int>(iMessage) == SCI_CREATEDISKDOCUMENT) {
 		try {
 			auto doc = std::make_unique<Document>(DocumentOption::StylesNone | DocumentOption::TextLarge);
 			doc->OpenDisk(reinterpret_cast<const wchar_t *>(lParam), static_cast<Sci::Position>(wParam));
@@ -6292,7 +6293,7 @@ sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
 			return 0;
 		}
 	}
-	if (static_cast<unsigned int>(iMessage) == 50002) return pdoc->IsDisk();
+	if (static_cast<unsigned int>(iMessage) == SCI_ISDISKDOCUMENT) return pdoc->IsDisk();
 	//Platform::DebugPrintf("S start wnd proc %d %d %d\n",iMessage, wParam, lParam);
 
 	// Optional macro recording hook

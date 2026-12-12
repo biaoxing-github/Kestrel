@@ -45,6 +45,9 @@ public:
     }
     Sci::Line PartitionFromPosition(Sci::Position pos) const noexcept {
         if (!text) return dense.PartitionFromPosition(static_cast<POS>(pos));
+        // 未编辑的文档先在检查点上定位，避免每次二分都访问不同映射窗口。
+        if (pieces.size() == 1 && pieces.front().original)
+            return text->OriginalLineAt(pos);
         Sci::Line lo = 0, hi = count - 2;
         while (lo < hi) {
             const auto mid = (lo + hi + 1) / 2;

@@ -154,9 +154,10 @@ impl Palette {
 pub(crate) struct Preferences {
     pub directory: PathBuf,
     pub values: Value,
-    pub palettes: Vec<Palette>,
+    pub palettes: Vec<std::rc::Rc<Palette>>,
     pub theme: usize,
-    pub error: String,
+    pub settings_error: String,
+    theme_errors: Vec<String>,
     pub active_scale: f32,
     pub overrides: std::collections::HashSet<String>,
 }
@@ -173,14 +174,15 @@ impl Preferences {
         };
         let palettes = BUILTINS
             .iter()
-            .map(|&(id, data)| Palette::compile(id.into(), data))
+            .map(|&(id, data)| Palette::compile(id.into(), data).map(std::rc::Rc::new))
             .collect::<Result<Vec<_>>>()?;
         let mut prefs = Self {
             directory,
             values: default_values(),
             palettes,
             theme: 0,
-            error: String::new(),
+            settings_error: String::new(),
+            theme_errors: Vec::new(),
             active_scale: 1.1,
             overrides: Default::default(),
         };
@@ -198,8 +200,10 @@ impl Preferences {
                         .map_err(anyhow::Error::from)
                         .and_then(|raw| Palette::compile(id, &raw))
                     {
-                        Ok(palette) => prefs.palettes.push(palette),
-                        Err(error) => prefs.error = format!("无法读取 {}：{error}", file.display()),
+                        Ok(palette) => prefs.palettes.push(std::rc::Rc::new(palette)),
+                        Err(error) => prefs
+                            .theme_errors
+                            .push(format!("无法读取 {}：{error}", file.display())),
                     }
                 }
             }
@@ -207,7 +211,7 @@ impl Preferences {
         if let Some(raw) = raw
             && let Err(error) = prefs.apply_text(&raw)
         {
-            prefs.error = error.to_string();
+            prefs.settings_error = error.to_string();
         }
         prefs.sort_palettes();
         prefs.active_scale = prefs.values["ui.scale"].as_u64().unwrap() as f32 / 100.0;
@@ -217,6 +221,15 @@ impl Preferences {
             .position(|p| prefs.values["ui.theme"] == p.id)
             .unwrap_or_else(|| prefs.default_theme(true));
         Ok(prefs)
+    }
+
+    pub fn error_message(&self) -> Option<String> {
+        let errors: Vec<_> = std::iter::once(&self.settings_error)
+            .chain(&self.theme_errors)
+            .filter(|e| !e.is_empty())
+            .map(String::as_str)
+            .collect();
+        (!errors.is_empty()).then(|| errors.join("；"))
     }
 
     pub fn apply_text(&mut self, raw: &str) -> Result<()> {
@@ -256,6 +269,20 @@ impl Preferences {
                         .collect::<Result<Vec<_>>>()?;
                     kestrel_core::exclude::Excludes::new(Path::new(""), patterns)?;
                 }
+                "ui.theme" if !self.palettes.iter().any(|p| value == &p.id) => {
+                    bail!("找不到设置指定的主题：{value}");
+                }
+                "keybindings" => {
+                    for (id, value) in value.as_object().expect("设置类型已检查") {
+                        let binding = value
+                            .as_str()
+                            .with_context(|| format!("快捷键 {id} 必须是字符串"))?;
+                        if !binding.is_empty() && crate::commands::parse_binding(binding).is_none()
+                        {
+                            bail!("快捷键 {id} 无法解析：{binding}");
+                        }
+                    }
+                }
                 "lsp" => {
                     for (name, settings) in value.as_object().expect("设置类型已检查") {
                         if let Some(config) =
@@ -265,7 +292,12 @@ impl Preferences {
                                 settings.as_object().context("语言设置必须为对象")?.clone(),
                             );
                         } else if name == "idleShutdownMinutes" {
+                            if !settings.as_f64().is_some_and(|n| n > 0.0 && n <= 1440.0) {
+                                bail!("lsp.idleShutdownMinutes 必须大于 0 且不超过 1440");
+                            }
                             base["lsp"][name] = settings.clone();
+                        } else {
+                            bail!("未知的 LSP 语言：{name}");
                         }
                     }
                     continue;
@@ -276,7 +308,7 @@ impl Preferences {
         }
         self.values = base;
         self.overrides = map.keys().cloned().collect();
-        self.error.clear();
+        self.settings_error.clear();
         Ok(())
     }
 
@@ -285,15 +317,15 @@ impl Preferences {
     }
 
     /// 复用同一原子写入入口，保留用户已有 JSONC 注释和其他键。
-    pub fn set(&mut self, key: &str, value: Value) -> Result<()> {
+    pub fn set(&mut self, key: &str, value: Value) -> Result<String> {
         self.write_scalar(key, &value.to_string())
     }
 
-    pub fn reset(&mut self, key: &str) -> Result<()> {
+    pub fn reset(&mut self, key: &str) -> Result<String> {
         self.write_scalar(key, "")
     }
 
-    fn write_scalar(&mut self, key: &str, value: &str) -> Result<()> {
+    fn write_scalar(&mut self, key: &str, value: &str) -> Result<String> {
         let _lock = crate::instance::lock_profile(&self.directory)?;
         let path = self.settings_path();
         let old = match fs::read_to_string(&path) {
@@ -304,11 +336,11 @@ impl Preferences {
         let new = jsonc::edit_top_level(&old, key, value)?;
         let mut pending = self.clone();
         pending.apply_text(&new)?;
-        textio::write(&path.to_string_lossy(), new.as_bytes(), "UTF-8", false)?;
+        let warning = textio::write(&path.to_string_lossy(), new.as_bytes(), "UTF-8", false)?;
         self.values = pending.values;
         self.overrides = pending.overrides;
-        self.error.clear();
-        Ok(())
+        self.settings_error.clear();
+        Ok(warning)
     }
 
     pub fn use_theme(&mut self, index: usize) {
@@ -329,14 +361,17 @@ impl Preferences {
             .expect("内置 Zinc 和 Warm Paper 主题均存在")
     }
 
-    pub fn import(&mut self, path: &Path) -> Result<()> {
+    pub fn import(&mut self, path: &Path) -> Result<String> {
         let file = path.file_name().context("主题没有文件名")?;
         let data = fs::read_to_string(path)?;
-        let compiled = Palette::compile(format!("imported:{}", file.to_string_lossy()), &data)?;
+        let compiled = std::rc::Rc::new(Palette::compile(
+            format!("imported:{}", file.to_string_lossy()),
+            &data,
+        )?);
         let _lock = crate::instance::lock_profile(&self.directory)?;
         let themes = self.directory.join("themes");
         fs::create_dir_all(&themes)?;
-        textio::write(
+        let warning = textio::write(
             &themes.join(file).to_string_lossy(),
             data.as_bytes(),
             "UTF-8",
@@ -359,7 +394,7 @@ impl Preferences {
             .iter()
             .position(|palette| palette.id == id)
             .expect("已加入当前导入主题");
-        Ok(())
+        Ok(warning)
     }
 
     pub fn scale(&self) -> f32 {
@@ -404,4 +439,43 @@ fn default_values() -> Value {
             "idleShutdownMinutes":10
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_settings_are_rejected_without_losing_theme_errors() -> Result<()> {
+        let mut prefs = Preferences {
+            directory: PathBuf::new(),
+            values: default_values(),
+            palettes: vec![std::rc::Rc::new(Palette::compile(
+                BUILTINS[0].0.into(),
+                BUILTINS[0].1,
+            )?)],
+            theme: 0,
+            settings_error: "旧设置错误".into(),
+            theme_errors: vec!["主题甲无效".into(), "主题乙无效".into()],
+            active_scale: 1.1,
+            overrides: Default::default(),
+        };
+        for raw in [
+            r#"{"ui.theme":"missing"}"#,
+            r#"{"keybindings":{"editor.complete":42}}"#,
+            r#"{"keybindings":{"editor.complete":"Ctrl+not-a-key"}}"#,
+            r#"{"lsp":{"unknown":{}}}"#,
+            r#"{"lsp":{"idleShutdownMinutes":"10"}}"#,
+        ] {
+            assert!(prefs.apply_text(raw).is_err(), "{raw}");
+        }
+        prefs.apply_text(
+            r#"{"keybindings":{"editor.complete":""},"lsp":{"idleShutdownMinutes":15}}"#,
+        )?;
+        assert_eq!(
+            prefs.error_message().as_deref(),
+            Some("主题甲无效；主题乙无效")
+        );
+        Ok(())
+    }
 }

@@ -183,13 +183,16 @@ impl Tree {
         Ok(())
     }
 
-    pub fn reveal(&mut self, root: &Path, path: &Path) {
+    /// 返回是否需要重读新展开的目录。
+    pub fn reveal(&mut self, root: &Path, path: &Path) -> bool {
+        let mut expanded = false;
         for dir in path
             .ancestors()
             .skip(1)
             .take_while(|p| *p != root && p.starts_with(root))
         {
-            self.expanded.insert(dir.to_owned());
+            expanded |= self.expanded.insert(dir.to_owned());
         }
+        expanded
     }
 }

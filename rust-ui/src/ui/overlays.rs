@@ -307,7 +307,7 @@ impl Workbench {
         if choice == 0 {
             return;
         }
-        let prompt = self.prompt.take().unwrap();
+        let prompt = self.prompt.take().expect("仅在已有确认卡片时执行操作");
         ui.request_repaint();
         if choice == 1 {
             self.focus_editor = true;
@@ -799,7 +799,8 @@ impl Workbench {
                         ) {
                             open = Some(path.clone());
                         }
-                        if !path.is_dir() && icon_button(ui, Icon::Close, "移除失效项目").clicked()
+                        if !self.recent_dirs.contains(path)
+                            && icon_button(ui, Icon::Close, "移除失效项目").clicked()
                         {
                             forget = Some(path.clone());
                         }
@@ -1244,7 +1245,7 @@ impl Workbench {
                 close = settings_icon(ui, pal, "x", "关闭设置", 26, false);
             });
             rule(ui, pal.c("border-subtle"), false);
-            if !self.prefs.error.is_empty() {
+            if let Some(error) = self.prefs.error_message() {
                 ui.container(
                     Style::row()
                         .w_fill()
@@ -1258,7 +1259,7 @@ impl Workbench {
                     ui.icon(Icon::Warning)
                         .size(15)
                         .text_color(pal.c("status-error"));
-                    ui.text(&self.prefs.error)
+                    ui.text(&error)
                         .text_size(12)
                         .text_color(pal.c("status-error"))
                         .w_fill();
@@ -1390,7 +1391,7 @@ impl Workbench {
         let Setting(key, title, description, control) = entry;
         let key = *key;
         let overridden = self.prefs.overrides.contains(key);
-        let invalid = !self.prefs.error.is_empty();
+        let invalid = !self.prefs.settings_error.is_empty();
         let value = &self.prefs.values[key];
         let mut output = None;
         ui.container(Style::row().w_fill().h(49).px(10).gap(10).items_center())

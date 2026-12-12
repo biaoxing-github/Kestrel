@@ -151,6 +151,7 @@ fn import(target: &Path, qt: &Path, roaming: Option<&Path>) -> Result<()> {
         Err(e) => return Err(e).context("读取 Qt 会话失败"),
     };
     let mut session = Session::default();
+    let mut skipped_tabs = 0;
     if let Some(items) = qt_state["workspace.recent"].as_array() {
         session.recent = items
             .iter()
@@ -176,19 +177,27 @@ fn import(target: &Path, qt: &Path, roaming: Option<&Path>) -> Result<()> {
     if let Some(projects) = qt_state["workspace.tabs"].as_object() {
         for (root, entry) in projects {
             let mut project = Project::default();
+            let active = entry["active"].as_u64();
             if let Some(tabs) = entry["tabs"].as_array() {
-                for tab in tabs {
+                for (index, tab) in tabs.iter().enumerate() {
+                    let Ok(path) = serde_json::from_value::<PathBuf>(tab["path"].clone()) else {
+                        skipped_tabs += 1;
+                        continue;
+                    };
+                    if path.as_os_str().is_empty() {
+                        skipped_tabs += 1;
+                        continue;
+                    }
+                    if active == Some(index as u64) {
+                        project.active = Some(path.clone());
+                    }
                     project.tabs.push(Tab {
-                        path: serde_json::from_value(tab["path"].clone())?,
+                        path,
                         caret: tab["cursor"].as_u64().unwrap_or_default() as usize,
                         first_line: tab["firstLine"].as_u64().unwrap_or_default() as usize,
                     });
                 }
             }
-            project.active = entry["active"]
-                .as_u64()
-                .and_then(|n| project.tabs.get(n as usize))
-                .map(|tab| tab.path.clone());
             session.projects.insert(project_key(root), project);
         }
     }
@@ -228,67 +237,15 @@ fn import(target: &Path, qt: &Path, roaming: Option<&Path>) -> Result<()> {
         collect_backups(&default_backup_root(qt)?, &mut snapshots)?;
     }
     let mut backups = HashMap::<String, Vec<(String, Backup)>>::new();
+    let mut skipped_invalid = 0;
     for path in snapshots {
-        let bytes = fs::read(&path)?;
-        let split = bytes
-            .iter()
-            .position(|b| *b == b'\n')
-            .context("Qt 备份缺少元数据换行")?;
-        let meta: QtBackup = serde_json::from_slice(&bytes[..split])?;
-        let text =
-            String::from_utf8(bytes[split + 1..].to_vec()).context("Qt 备份正文不是 UTF-8")?;
-        ensure!(
-            meta.schema == 1
-                && meta.text_bytes == text.len()
-                && path
-                    .file_stem()
-                    .is_some_and(|name| name == meta.backup_id.as_str()),
-            "Qt 备份版本、编号或正文长度无效：{}",
-            path.display()
-        );
-        let disk = if meta.disk.exists {
-            let len = u64::try_from(meta.disk.size).context("Qt 备份磁盘长度无效")?;
-            let millis = meta.disk.mtime_ms.context("Qt 备份缺少磁盘时间")?;
-            // Qt 只记录毫秒；磁盘仍匹配该基线时，使用 Rust 原生精度避免误报外改。
-            let span = Duration::from_millis(millis.unsigned_abs());
-            let modified = if millis < 0 {
-                UNIX_EPOCH - span
-            } else {
-                UNIX_EPOCH + span
-            };
-            let exact = Stamp::read(&meta.path).ok().filter(|current| {
-                current.len == len
-                    && current.modified >= modified
-                    && current
-                        .modified
-                        .duration_since(modified)
-                        .is_ok_and(|since| since < Duration::from_millis(1))
-            });
-            Some(exact.unwrap_or(Stamp { len, modified }))
-        } else {
-            None
-        };
-        let ending = match meta.eol.as_str() {
-            "LF" => Ending::Lf,
-            "CRLF" => Ending::CrLf,
-            "CR" => Ending::Cr,
-            _ => anyhow::bail!("Qt 备份换行格式无效"),
-        };
-        let key = project_key(&meta.workspace);
-        let name = backup_file_name(&key, &meta.path);
-        backups.entry(name).or_default().push((
-            key,
-            Backup {
-                path: meta.path,
-                encoding: meta.encoding,
-                bom: meta.bom,
-                ending,
-                disk,
-                caret: meta.cursor,
-                first_line: meta.first_line,
-                text,
-            },
-        ));
+        match read_qt_backup(&path) {
+            Ok((key, snapshot)) => {
+                let name = backup_file_name(&key, &snapshot.path);
+                backups.entry(name).or_default().push((key, snapshot));
+            }
+            Err(_) => skipped_invalid += 1,
+        }
     }
     let mut skipped = 0;
     if !backups.is_empty() {
@@ -327,12 +284,74 @@ fn import(target: &Path, qt: &Path, roaming: Option<&Path>) -> Result<()> {
         target.join("QT-IMPORT.txt"),
         format!(
             "已只读迁入 Qt 设置、主题和会话。只恢复当前登录会话的 Qt 默认实例中唯一的副本。\n\
-         因存在多个副本未自动接管的文档数：{skipped}。其他实例、旧版未隔离目录及原备份不变。\n\
+         因存在多个副本未自动接管的文档数：{skipped}。跳过无效备份：{skipped_invalid}；跳过无效标签：{skipped_tabs}。其他实例、旧版未隔离目录及原备份不变。\n\
          如需找回未迁移的副本，请在原 Qt 实例打开对应项目。备份位置：{}\n",
             backup_root.display()
         ),
     )?;
     Ok(())
+}
+
+/// 独立解析一份恢复副本；损坏不会阻断同一会话的其他文件迁入。
+fn read_qt_backup(path: &Path) -> Result<(String, Backup)> {
+    let bytes = fs::read(path)?;
+    let split = bytes
+        .iter()
+        .position(|b| *b == b'\n')
+        .context("Qt 备份缺少元数据换行")?;
+    let meta: QtBackup = serde_json::from_slice(&bytes[..split])?;
+    let text = String::from_utf8(bytes[split + 1..].to_vec()).context("Qt 备份正文不是 UTF-8")?;
+    ensure!(
+        meta.schema == 1
+            && !meta.path.as_os_str().is_empty()
+            && meta.text_bytes == text.len()
+            && path
+                .file_stem()
+                .is_some_and(|name| name == meta.backup_id.as_str()),
+        "Qt 备份版本、编号或正文长度无效：{}",
+        path.display()
+    );
+    let disk = if meta.disk.exists {
+        let len = u64::try_from(meta.disk.size).context("Qt 备份磁盘长度无效")?;
+        let millis = meta.disk.mtime_ms.context("Qt 备份缺少磁盘时间")?;
+        // Qt 只记录毫秒；磁盘仍匹配该基线时，使用 Rust 原生精度避免误报外改。
+        let span = Duration::from_millis(millis.unsigned_abs());
+        let modified = if millis < 0 {
+            UNIX_EPOCH - span
+        } else {
+            UNIX_EPOCH + span
+        };
+        let exact = Stamp::read(&meta.path).ok().filter(|current| {
+            current.len == len
+                && current.modified >= modified
+                && current
+                    .modified
+                    .duration_since(modified)
+                    .is_ok_and(|since| since < Duration::from_millis(1))
+        });
+        Some(exact.unwrap_or(Stamp { len, modified }))
+    } else {
+        None
+    };
+    let ending = match meta.eol.as_str() {
+        "LF" => Ending::Lf,
+        "CRLF" => Ending::CrLf,
+        "CR" => Ending::Cr,
+        _ => anyhow::bail!("Qt 备份换行格式无效"),
+    };
+    Ok((
+        project_key(&meta.workspace),
+        Backup {
+            path: meta.path,
+            encoding: meta.encoding,
+            bom: meta.bom,
+            ending,
+            disk,
+            caret: meta.cursor,
+            first_line: meta.first_line,
+            text,
+        },
+    ))
 }
 
 fn theme_id(target: &Path, id: Option<&str>) -> String {

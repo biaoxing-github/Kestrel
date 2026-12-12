@@ -1,5 +1,6 @@
 //! 主窗口状态及后台交付。所有路径、版本和会话转换在这里发生。
 use crate::{
+    backup::{self, BackupWriter},
     commands::{self, Cmd},
     document::{self, DiskFile, Ending, Stamp, label, moved_path, path_text, real_path},
     editor::{self, Editor, EditorSnapshot, Notice},
@@ -120,7 +121,7 @@ impl OpenTab {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Backup {
     pub(crate) path: PathBuf,
     pub(crate) encoding: String,
@@ -191,6 +192,8 @@ pub(crate) struct Definition {
     pub jump: Jump,
 }
 
+pub(crate) const FIND_LIMIT: usize = 1000;
+
 #[derive(Default)]
 pub(crate) struct Find {
     pub shown: bool,
@@ -201,14 +204,31 @@ pub(crate) struct Find {
     pub word: bool,
     pub regex: bool,
     pub hits: Vec<Range<usize>>,
+    count_at: Option<Instant>,
+    viewport: Option<(u64, i32, (usize, usize))>,
     pub error: String,
     pub selected: usize,
     pub focus: bool,
 }
 
+impl Find {
+    pub fn counting(&self) -> bool {
+        self.count_at.is_some()
+    }
+    fn in_range(
+        &self,
+        editor: &Editor,
+        bounds: (usize, usize),
+        limit: usize,
+    ) -> Result<Vec<Range<usize>>> {
+        editor.matches(&self.query, self.regex, self.case, self.word, bounds, limit)
+    }
+}
+
 pub(crate) struct Workbench {
     pub prefs: Preferences,
     pub session: Session,
+    pub recent_dirs: HashSet<PathBuf>,
     /// 只提交本窗口改过的共享状态，其他项目以磁盘上的最新状态为准。
     pub session_changes: SessionChanges,
     instance: Instance,
@@ -292,8 +312,13 @@ pub(crate) struct Workbench {
     requests: HashMap<u64, LspRequest>,
     cmake: BTreeMap<String, Value>,
     save_state_at: Option<Instant>,
+    backup_writer: Option<BackupWriter>,
     pub pending_jump: Option<(u64, Jump)>,
     pub native_commands: Vec<Cmd>,
+    pub bindings: Vec<(Cmd, cpui::Shortcut, Option<editor::Chord>)>,
+    pub diagnostic_rows: Vec<(String, Value)>,
+    pub diagnostic_counts: (usize, usize),
+    pub git_groups: [Vec<Value>; 2],
 }
 
 impl Workbench {
@@ -304,7 +329,7 @@ impl Workbench {
         startup_file: Option<PathBuf>,
     ) -> Result<Self> {
         startup_mark!("workbench new");
-        let (mut prefs, session, state_error) = {
+        let (mut prefs, session, mut state_error) = {
             let _lock = instance::lock_profile(&dir)?;
             let (session, state_error) = match Session::open(&dir) {
                 Ok(state) => (state, String::new()),
@@ -312,6 +337,12 @@ impl Workbench {
             };
             (Preferences::open(dir)?, session, state_error)
         };
+        if let Some(error) = prefs.error_message() {
+            if !state_error.is_empty() {
+                state_error.push('；');
+            }
+            state_error.push_str(&error);
+        }
         if let Some(index) = prefs.palettes.iter().position(|p| p.id == session.theme) {
             prefs.use_theme(index);
         }
@@ -325,9 +356,15 @@ impl Workbench {
         } else {
             194.0
         };
+        let bindings = commands::bindings(&prefs.values);
         Ok(Self {
             prefs,
+            bindings,
+            diagnostic_rows: Vec::new(),
+            diagnostic_counts: (0, 0),
+            git_groups: Default::default(),
             session,
+            recent_dirs: HashSet::new(),
             session_changes: SessionChanges::default(),
             instance,
             root: None,
@@ -406,6 +443,7 @@ impl Workbench {
             requests: HashMap::new(),
             cmake: BTreeMap::new(),
             save_state_at: None,
+            backup_writer: None,
             pending_jump: None,
             native_commands: Vec::new(),
         })
@@ -498,6 +536,7 @@ impl Workbench {
 
     pub(crate) fn forget_recent(&mut self, path: PathBuf) {
         self.session.recent.retain(|p| p != &path);
+        self.recent_dirs.remove(&path);
         self.session_changes.recent.push((path, false));
         self.checkpoint();
     }
@@ -598,6 +637,8 @@ impl Workbench {
         self.lsp_prompted.clear();
         self.lsp_install.clear();
         self.diagnostics.clear();
+        self.update_diagnostics();
+        self.git_groups = Default::default();
         self.catalog_open = false;
         self.search.clear();
         self.terminals = TerminalPanel::default();
@@ -641,6 +682,8 @@ impl Workbench {
         if let Some(path) = self.root.clone() {
             self.session.visit(&path);
             self.session_changes.recent.push((path, true));
+        } else {
+            self.probe_recent_dirs();
         }
         self.watches();
         self.checkpoint();
@@ -732,9 +775,10 @@ impl Workbench {
                 && t.path.starts_with(&root)
             {
                 let path = t.path.clone();
-                self.tree.reveal(&root, &path);
-                let result = self.rebuild_tree();
-                self.result(result);
+                if self.tree.reveal(&root, &path) {
+                    let result = self.rebuild_tree();
+                    self.result(result);
+                }
                 self.reveal_tree = true;
             }
             self.refresh_find();
@@ -842,7 +886,10 @@ impl Workbench {
         let mut control = Editor::new(
             parent,
             waker,
-            commands::native_shortcuts(&self.prefs.values),
+            self.bindings
+                .iter()
+                .filter_map(|(_, _, chord)| *chord)
+                .collect(),
         )?;
         startup_mark!("editor control created");
         if let Some(snapshot) = disk_snapshot.as_ref() {
@@ -935,6 +982,16 @@ impl Workbench {
         self.focus_editor = true;
     }
 
+    fn probe_recent_dirs(&mut self) {
+        self.recent_dirs = self
+            .session
+            .recent
+            .iter()
+            .filter(|path| path.is_dir())
+            .cloned()
+            .collect();
+    }
+
     pub fn show_overlay(&mut self, kind: Overlay) {
         self.overlay = kind;
         self.overlay_focus = true;
@@ -942,6 +999,9 @@ impl Workbench {
         self.picker_index = 0;
         if kind == Overlay::Commands {
             self.query_palette();
+        }
+        if kind == Overlay::Recent {
+            self.probe_recent_dirs();
         }
         if kind == Overlay::Servers {
             self.service().lsp.send(Lsp::Servers(self.epoch));
@@ -1014,7 +1074,13 @@ impl Workbench {
                     }
                     // 用户还可能因为外部打开请求取消退出；丢弃后应留下一份干净的磁盘版本。
                     Switch::Workspace(_) | Switch::Exit if self.tabs[index].editor.is_some() => {
-                        self.reload(id, Reload::DiscardForSwitch)?;
+                        if let Err(error) = self.reload(id, Reload::DiscardForSwitch) {
+                            if !matches!(intent, Switch::Exit) {
+                                return Err(error);
+                            }
+                            self.remove_backup(&self.tabs[index].path)?;
+                            self.remove_tab(id);
+                        }
                     }
                     _ => {
                         self.remove_backup(&self.tabs[index].path)?;
@@ -1043,7 +1109,7 @@ impl Workbench {
         if let Some(candidate) = &mut settings {
             candidate.apply_text(&backup.text).context("设置未保存")?;
         }
-        textio::write(
+        let warning = textio::write(
             &path_text(path),
             backup.text.as_bytes(),
             &backup.encoding,
@@ -1054,6 +1120,9 @@ impl Workbench {
         if let Some(candidate) = settings {
             self.prefs = candidate;
             self.settings_changed();
+        }
+        if !warning.is_empty() {
+            self.message(warning);
         }
         Ok(())
     }
@@ -1093,7 +1162,12 @@ impl Workbench {
                 Ok(())
             }
             Switch::Reload(id) => self.reload(id, Reload::Ask),
-            Switch::Exit => self.persist().map(|()| self.pending_close = true),
+            Switch::Exit => {
+                let persisted = self.persist();
+                self.result(persisted);
+                self.pending_close = true;
+                Ok(())
+            }
         };
         if self.result(result).is_some() && changing_project {
             self.instance.discard_pending();
@@ -1107,6 +1181,9 @@ impl Workbench {
         let Some(index) = self.index(id) else {
             return;
         };
+        let path = self.tabs[index].path.clone();
+        let removed = self.remove_backup(&path);
+        self.result(removed);
         let tab = self.tabs.remove(index);
         if tab.editor.is_some() {
             self.service().lsp.send(Lsp::Close(self.epoch, id));
@@ -1149,7 +1226,7 @@ impl Workbench {
             let mut candidate = self.prefs.clone();
             candidate.apply_text(text).context("设置未保存")?;
         }
-        textio::write_chunks(
+        let warning = textio::write_chunks(
             &path_text(path),
             view.text_chunks(256 * 1024),
             &tab.encoding,
@@ -1238,7 +1315,11 @@ impl Workbench {
         );
         self.checkpoint();
         self.refresh_git();
-        self.message(format!("已保存 {}", label(&saved)));
+        if warning.is_empty() {
+            self.message(format!("已保存 {}", label(&saved)));
+        } else {
+            self.message(warning);
+        }
         Ok(())
     }
 
@@ -1335,9 +1416,9 @@ impl Workbench {
             }
             view.select(caret..caret);
             view.restore_first_line(first_line);
-        }
-        if language_changed {
-            self.settings_due = true;
+            if language_changed || replaced {
+                self.settings_due = true;
+            }
         }
         {
             let tab = &mut self.tabs[index];
@@ -1355,6 +1436,7 @@ impl Workbench {
             tab.disk_snapshot = data.snapshot;
         }
         self.diagnostics.remove(&path_text(&path));
+        self.update_diagnostics();
         // 正文按新大小切换服务；纯文本大文件不能保留旧的语法诊断和 Git 标记。
         match (was_plain, plain) {
             (false, true) => {
@@ -1494,16 +1576,22 @@ impl Workbench {
         }
         let settings_path = self.prefs.settings_path();
         if affects(&settings_path) {
-            match fs::read_to_string(&settings_path) {
-                Ok(raw) => match self.prefs.apply_text(&raw) {
-                    Ok(()) => self.settings_changed(),
-                    Err(e) => self.prefs.error = e.to_string(),
-                },
+            let result = match fs::read_to_string(&settings_path) {
+                Ok(raw) => self.prefs.apply_text(&raw),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let _ = self.prefs.apply_text(SETTINGS_COMMENT);
-                    self.settings_changed();
+                    self.prefs
+                        .apply_text(SETTINGS_COMMENT)
+                        .expect("内置设置模板为有效的 JSONC 对象");
+                    Ok(())
                 }
-                Err(e) => self.prefs.error = e.to_string(),
+                Err(e) => Err(e.into()),
+            };
+            match result {
+                Ok(()) => self.settings_changed(),
+                Err(e) => self.prefs.settings_error = e.to_string(),
+            }
+            if let Some(error) = self.prefs.error_message() {
+                self.message(error);
             }
         }
         if project_changed {
@@ -1568,9 +1656,18 @@ impl Workbench {
             destination.display()
         );
         // 新路径的副本先写盘；旧副本等新标签状态落盘后再删除。
-        let mut backup = self.read_backup(&old)?;
+        // 改名时优先使用当前正文，后台可能还未交付最近一次写入。
+        let mut backup = match Self::capture_backup(&self.tabs[index]) {
+            Some(snapshot) => Some(snapshot),
+            None => self.read_backup(&old)?,
+        };
         let old_backup = self.backup_path(&old);
         if let Some(snapshot) = &mut backup {
+            if old_backup == self.backup_path(&destination)
+                && let Some(writer) = &self.backup_writer
+            {
+                writer.cancel(&old_backup);
+            }
             snapshot.path = destination.clone();
             self.commit_backup(snapshot)?;
         }
@@ -1588,6 +1685,7 @@ impl Workbench {
         if tab.editor.is_some() && !tab.plain {
             self.requests.retain(|_, req| req.doc != id);
             self.diagnostics.remove(&path_text(&old));
+            self.update_diagnostics();
             self.service().lsp.send(Lsp::Close(self.epoch, id));
             let tab = &self.tabs[index];
             self.service().lsp.send(Lsp::Open {
@@ -1620,41 +1718,8 @@ impl Workbench {
             .join(backup_file_name(key, path))
     }
 
-    /// 旧实验版的副本没有项目字段：仅在会话能唯一确认归属时迁入，不猜测或覆盖。
     fn migrate_backups(&self, key: &str, tabs: &[Tab]) -> Result<()> {
-        for tab in tabs {
-            let old = self
-                .prefs
-                .directory
-                .join("backup")
-                .join(backup_name(&tab.path));
-            if !old.is_file() {
-                continue;
-            }
-            let new = self.project_backup(key, &tab.path);
-            let _lock = instance::lock_profile(&self.prefs.directory)?;
-            if !old.is_file() || new.exists() {
-                continue;
-            }
-            let owners = self
-                .session
-                .projects
-                .values()
-                .filter(|p| {
-                    p.tabs
-                        .iter()
-                        .any(|saved| backup_name(&saved.path) == backup_name(&tab.path))
-                })
-                .count();
-            ensure!(
-                owners == 1,
-                "旧版恢复副本可能属于多个窗口，请保留并检查 {}",
-                old.display()
-            );
-            fs::rename(&old, new)
-                .with_context(|| format!("迁移恢复副本失败：{}", old.display()))?;
-        }
-        Ok(())
+        migrate_backup_names(&self.prefs.directory, &self.session, key, tabs)
     }
 
     fn read_backup(&self, path: &Path) -> Result<Option<Backup>> {
@@ -1673,23 +1738,19 @@ impl Workbench {
     }
 
     fn remove_backup(&self, path: &Path) -> Result<()> {
-        match fs::remove_file(self.backup_path(path)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+        let path = self.backup_path(path);
+        match &self.backup_writer {
+            Some(writer) => writer.remove(&path),
+            None => backup::remove_file(&path),
         }
     }
 
-    fn write_backup(&self, id: u64) -> Result<()> {
-        let tab = &self.tabs[self.index(id).expect("备份只针对已打开的文档")];
-        let view = tab.editor.as_ref().unwrap();
-        if !view.dirty() {
-            return self.remove_backup(&tab.path);
+    fn capture_backup(tab: &OpenTab) -> Option<Backup> {
+        let view = tab.editor.as_ref()?;
+        if !view.dirty() || view.readonly() || view.len() as u64 > document::PLAIN_TEXT_BYTES {
+            return None;
         }
-        if view.readonly() || view.len() as u64 > document::PLAIN_TEXT_BYTES {
-            return Ok(());
-        }
-        let data = Backup {
+        Some(Backup {
             path: tab.path.clone(),
             encoding: tab.encoding.clone(),
             bom: tab.bom,
@@ -1698,25 +1759,71 @@ impl Workbench {
             caret: view.caret(),
             first_line: view.first_line(),
             text: view.text(),
-        };
-        self.commit_backup(&data)
+        })
     }
 
-    fn commit_backup(&self, data: &Backup) -> Result<()> {
+    fn schedule_backup(&mut self, id: u64) -> Result<()> {
+        let tab = &self.tabs[self.index(id).expect("备份只针对已打开的文档")];
+        let editor = tab.editor.as_ref().expect("编辑过的文档已创建控件");
+        if !editor.dirty() {
+            return self.remove_backup(&tab.path);
+        }
+        let Some(snapshot) = Self::capture_backup(tab) else {
+            return Ok(());
+        };
+        let path = self.backup_path(&snapshot.path);
+        if !path.is_file()
+            && !self
+                .backup_writer
+                .as_ref()
+                .is_some_and(|w| w.pending(&path))
+        {
+            // 首份副本发布前，确保崩溃恢复能从会话定位到该标签。
+            self.persist()?;
+        }
+        if self.backup_writer.is_none() {
+            self.backup_writer = Some(BackupWriter::start(self.service().waker.clone())?);
+        }
+        self.backup_writer
+            .as_mut()
+            .expect("已创建后台备份写入器")
+            .enqueue(path, snapshot)
+    }
+
+    // 改名是明确的用户动作：新路径的副本实际发布后，才允许删旧路径的副本。
+    fn commit_backup(&mut self, data: &Backup) -> Result<()> {
         let path = self.backup_path(&data.path);
-        fs::create_dir_all(path.parent().unwrap())?;
-        textio::write(
+        if let Some(writer) = &self.backup_writer {
+            writer.cancel(&path);
+        }
+        fs::create_dir_all(path.parent().expect("恢复副本位于备份目录"))?;
+        let warning = textio::write(
             &path_text(&path),
             &serde_json::to_vec(data)?,
             "UTF-8",
             false,
         )?;
+        if !warning.is_empty() {
+            self.message(warning);
+        }
         Ok(())
     }
 
     pub fn tick(&mut self, ui: &mut cpui::Ui<'_>) {
+        if let Some(error) = self.backup_writer.as_ref().and_then(BackupWriter::error) {
+            self.message(error);
+        }
         let now = Instant::now();
-        let mut delay = self.save_state_at.map(|t| t.saturating_duration_since(now));
+        let mut delay = self.save_state_at.filter(|t| *t > now).map(|t| t - now);
+        if let Some(at) = self.find.count_at {
+            if at <= now {
+                self.find.count_at = None;
+                self.count_find();
+            } else {
+                delay = Some(delay.map_or(at - now, |d| d.min(at - now)));
+            }
+        }
+        self.visible_find();
         let mut expired = Vec::new();
         for (&req, request) in &self.requests {
             if let Some(save_by) = request.save_by {
@@ -1762,7 +1869,7 @@ impl Workbench {
             }
         }
         for id in backup {
-            let result = self.persist().and_then(|()| self.write_backup(id));
+            let result = self.schedule_backup(id);
             self.result(result);
         }
         if let Some(delay) = delay
@@ -1772,7 +1879,12 @@ impl Workbench {
         }
         if self.settings_due {
             self.settings_due = false;
-            let shortcuts = commands::native_shortcuts(&self.prefs.values);
+            self.bindings = commands::bindings(&self.prefs.values);
+            let shortcuts = self
+                .bindings
+                .iter()
+                .filter_map(|(_, _, chord)| *chord)
+                .collect::<Vec<_>>();
             let theme = self.prefs.palettes[self.prefs.theme].clone();
             for t in &mut self.tabs {
                 if let Some(view) = t.editor.as_mut() {
@@ -1792,10 +1904,30 @@ impl Workbench {
         }
     }
 
+    fn update_diagnostics(&mut self) {
+        self.diagnostic_rows = self
+            .diagnostics
+            .iter()
+            .flat_map(|(path, issues)| {
+                issues
+                    .iter()
+                    .cloned()
+                    .map(move |issue| (path.clone(), issue))
+            })
+            .collect();
+        let errors = self
+            .diagnostic_rows
+            .iter()
+            .filter(|(_, issue)| issue["severity"] == 1)
+            .count();
+        self.diagnostic_counts = (errors, self.diagnostic_rows.len() - errors);
+    }
+
     pub fn notices(&mut self) -> Vec<Cmd> {
         let mut input = Vec::new();
         let mut hover = None;
-        let mut edited = false;
+        let mut clean = Vec::new();
+        let mut diagnostics_changed = false;
         for i in 0..self.tabs.len() {
             let Some(editor) = &self.tabs[i].editor else {
                 continue;
@@ -1819,40 +1951,46 @@ impl Workbench {
                         }
                         let now = Instant::now();
                         tab.sync_at = Some(now + Duration::from_millis(150));
-                        tab.backup_at
-                            .get_or_insert(now + Duration::from_millis(750));
-                        edited = true;
+                        // 输入停止后再采集正文；持续编辑不在 UI 线程反复复制。
+                        tab.backup_at = Some(now + Duration::from_millis(750));
                     }
                     Notice::Key(chord) if active => {
-                        if let Some(cmd) = commands::ALL
-                            .iter()
-                            .find(|c| c.matches(&self.prefs.values, chord))
-                        {
-                            input.push(cmd.cmd);
+                        if let Some((cmd, _, _)) = self.bindings.iter().find(|(_, _, native)| {
+                            native.is_some_and(|key| {
+                                key.vk == chord.vk
+                                    && key.ctrl == chord.ctrl
+                                    && key.shift == chord.shift
+                                    && key.alt == chord.alt
+                            })
+                        }) {
+                            input.push(*cmd);
                         }
-                    }
-                    Notice::Added(ch) => {
-                        editor.indent_after_return(
-                            ch,
-                            self.prefs.values["editor.tabSize"].as_u64().unwrap() as usize,
-                        );
                     }
                     Notice::Hover(point) if active && self.overlay == Overlay::None => {
                         hover = Some(point)
                     }
-                    Notice::ViewChanged => edited = true,
+                    Notice::ViewChanged => {}
                     _ => {}
                 }
             }
+            if tab.version != version && !editor.dirty() {
+                tab.backup_at = None;
+                clean.push(tab.path.clone());
+            }
             if tab.version != version && self.diagnostics.remove(&path_text(&tab.path)).is_some() {
                 editor.show_diagnostics(&[]);
+                diagnostics_changed = true;
             }
             for message in edits {
                 self.service().lsp.send(message);
             }
         }
-        if edited {
-            self.checkpoint();
+        if diagnostics_changed {
+            self.update_diagnostics();
+        }
+        for path in clean {
+            let result = self.remove_backup(&path);
+            self.result(result);
         }
         if let Some(point) = hover {
             self.lsp_request("hover", Some(point), false);
@@ -2023,8 +2161,11 @@ impl Workbench {
             Some(v) => self.prefs.set(key, v),
             None => self.prefs.reset(key),
         };
-        if self.result(result).is_some() {
+        if let Some(warning) = self.result(result) {
             self.settings_changed();
+            if !warning.is_empty() {
+                self.message(warning);
+            }
         }
     }
 
@@ -2680,63 +2821,115 @@ impl Workbench {
     }
 
     pub fn refresh_find(&mut self) {
-        let Some(tab) = self
-            .active
-            .as_ref()
-            .and_then(|id| self.tabs.iter().find(|tab| tab.id == *id))
-        else {
+        self.find.error.clear();
+        self.find.hits.clear();
+        self.find.selected = 0;
+        self.find.viewport = None;
+        self.find.count_at = (self.find.shown && !self.find.query.is_empty())
+            .then(|| Instant::now() + Duration::from_millis(150));
+        self.visible_find();
+        if self.find.counting()
+            && let Some(services) = &self.services
+        {
+            services.waker.wake();
+        }
+    }
+
+    fn visible_find(&mut self) {
+        let Some(tab) = self.tabs.iter().find(|tab| Some(tab.id) == self.active) else {
             return;
         };
         let Some(editor) = &tab.editor else {
             return;
         };
-        self.find.error.clear();
-        self.find.hits.clear();
-        self.find.selected = 0;
-        if self.find.shown {
-            match editor.matches(
-                &self.find.query,
-                self.find.regex,
-                self.find.case,
-                self.find.word,
-            ) {
-                Ok(hits) => self.find.hits = hits,
-                Err(error) => self.find.error = error.to_string(),
+        if !self.find.shown && self.find.viewport.is_some() {
+            return;
+        }
+        let bounds = editor.visible_text();
+        let key = (tab.id, tab.version, bounds);
+        if self.find.viewport == Some(key) {
+            return;
+        }
+        self.find.viewport = Some(key);
+        let result = if self.find.shown {
+            self.find.in_range(editor, bounds, FIND_LIMIT)
+        } else {
+            Ok(Vec::new())
+        };
+        match result {
+            Ok(hits) => editor.highlight(0, hits),
+            Err(error) => {
+                editor.highlight(0, std::iter::empty());
+                self.find.error = error.to_string();
             }
         }
-        editor.highlight(0, self.find.hits.iter().cloned());
     }
 
-    pub fn find_step(&mut self, backward: bool) {
+    fn count_find(&mut self) {
         let Some(view) = self
-            .active
-            .as_ref()
-            .and_then(|id| self.tabs.iter().find(|t| t.id == *id))
+            .tabs
+            .iter()
+            .find(|t| Some(t.id) == self.active)
             .and_then(|t| t.editor.as_ref())
         else {
             return;
         };
-        if self.find.hits.is_empty() {
-            return;
+        match self.find.in_range(view, (0, view.len()), FIND_LIMIT + 1) {
+            Ok(hits) => {
+                let selection = view.selection();
+                self.find.selected = hits
+                    .iter()
+                    .position(|hit| *hit == selection)
+                    .map_or(0, |i| i + 1);
+                self.find.hits = hits;
+            }
+            Err(error) => self.find.error = error.to_string(),
         }
-        let selection = view.selection();
-        let pos = if backward {
-            self.find
-                .hits
-                .iter()
-                .rposition(|r| r.start < selection.start)
-                .unwrap_or(self.find.hits.len() - 1)
-        } else {
-            self.find
-                .hits
-                .iter()
-                .position(|r| {
-                    r.start >= selection.end && !(r.is_empty() && r.start == selection.end)
-                })
-                .unwrap_or(0)
+    }
+
+    pub fn find_step(&mut self, backward: bool) {
+        let Some(view) = self
+            .tabs
+            .iter()
+            .find(|t| Some(t.id) == self.active)
+            .and_then(|t| t.editor.as_ref())
+        else {
+            return;
         };
-        view.select(self.find.hits[pos].clone());
-        self.find.selected = pos + 1;
+        let selection = view.selection();
+        let bounds = if backward {
+            (selection.start, 0)
+        } else {
+            (selection.end, view.len())
+        };
+        let wrap = if backward {
+            (view.len(), 0)
+        } else {
+            (0, view.len())
+        };
+        let hit = (|| -> Result<Option<Range<usize>>> {
+            let hits = self.find.in_range(view, bounds, 2)?;
+            if let Some(hit) = hits
+                .into_iter()
+                .find(|hit| !(hit.is_empty() && *hit == selection))
+            {
+                return Ok(Some(hit));
+            }
+            Ok(self.find.in_range(view, wrap, 1)?.pop())
+        })();
+        match hit {
+            Ok(Some(hit)) => {
+                view.select(hit.clone());
+                self.find.selected = self
+                    .find
+                    .hits
+                    .iter()
+                    .position(|r| *r == hit)
+                    .map_or(0, |i| i + 1);
+            }
+            Ok(None) => {}
+            Err(error) => self.find.error = error.to_string(),
+        }
     }
 
     pub fn replace_find(&mut self, all: bool) {
@@ -2747,22 +2940,30 @@ impl Workbench {
         else {
             return;
         };
-        if all {
-            view.replace_matches(
+        let result = if all {
+            // 显式全部替换仍操作所有匹配，不受状态栏计数上限影响。
+            self.find.in_range(view, (0, view.len()), usize::MAX)
+        } else {
+            let selection = view.selection();
+            self.find
+                .in_range(view, (selection.start, view.len()), 1)
+                .map(|mut hits| {
+                    if hits.first() != Some(&selection) {
+                        hits.clear();
+                    }
+                    hits
+                })
+        };
+        match result {
+            Ok(hits) => view.replace_matches(
                 &self.find.query,
                 &self.find.replacement,
                 self.find.regex,
-                &self.find.hits,
-            );
-        } else {
-            let curr = view.selection();
-            if self.find.hits.contains(&curr) {
-                view.replace_matches(
-                    &self.find.query,
-                    &self.find.replacement,
-                    self.find.regex,
-                    &[curr],
-                );
+                &hits,
+            ),
+            Err(error) => {
+                self.find.error = error.to_string();
+                return;
             }
         }
         self.refresh_find();
@@ -2810,11 +3011,19 @@ impl Workbench {
                 }
                 self.refresh_git();
             }
-            Event::SearchHits {
-                generation,
-                mut files,
-            } if generation == self.search_gen => {
-                self.search.files.append(&mut files);
+            Event::SearchHits { generation, files } if generation == self.search_gen => {
+                for file in files {
+                    if let Some(existing) = self
+                        .search
+                        .files
+                        .iter_mut()
+                        .find(|row| row.path == file.path)
+                    {
+                        existing.hits.extend(file.hits);
+                    } else {
+                        self.search.files.push(file);
+                    }
+                }
                 self.search.reindex();
             }
             Event::SearchDone { generation, stats } if generation == self.search_gen => {
@@ -3013,6 +3222,7 @@ impl Workbench {
                     self.diagnostics
                         .insert(path, rows(&value["items"]).to_vec());
                 }
+                self.update_diagnostics();
             }
             Event::LspResponse(req, value) => self.lsp_reply(req, value),
             Event::LspServers(id, value) if id == self.epoch => {
@@ -3038,6 +3248,15 @@ impl Workbench {
 
     fn update_badges(&mut self) {
         self.git_badges = tree_badges(&self.git_status);
+        self.git_groups = ["x", "y"].map(|key| {
+            rows(&self.git_status["files"])
+                .iter()
+                .filter(|item| {
+                    !(matches!(strv(&item[key]), "." | "") || key == "x" && item[key] == "?")
+                })
+                .cloned()
+                .collect()
+        });
     }
 }
 
@@ -3145,13 +3364,67 @@ fn workspace_key(root: Option<&Path>) -> String {
     }
 }
 
+/// 旧副本只在归属明确时迁入，冲突保留两份正文。
+fn migrate_backup_names(
+    directory: &Path,
+    session: &Session,
+    key: &str,
+    tabs: &[Tab],
+) -> Result<()> {
+    let dir = directory.join("backup");
+    let project = xxhash_rust::xxh3::xxh3_128(key.as_bytes());
+    let mut conflicts = Vec::new();
+    for tab in tabs {
+        let legacy = legacy_backup_name(&tab.path);
+        let scoped = dir.join(format!("{project:032x}-{legacy}"));
+        let unscoped = dir.join(legacy);
+        if !scoped.is_file() && !unscoped.is_file() {
+            continue;
+        }
+        let _lock = instance::lock_profile(directory)?;
+        let new = directory
+            .join("backup")
+            .join(backup_file_name(key, &tab.path));
+        for old in [scoped, unscoped.clone()] {
+            if !old.is_file() {
+                continue;
+            }
+            if old == unscoped {
+                let owners = session
+                    .projects
+                    .values()
+                    .filter(|p| {
+                        p.tabs.iter().any(|saved| {
+                            path_text(&saved.path).to_lowercase()
+                                == path_text(&tab.path).to_lowercase()
+                        })
+                    })
+                    .count();
+                if owners != 1 {
+                    conflicts.push(format!("旧版恢复副本归属不唯一：{}", old.display()));
+                    continue;
+                }
+            }
+            if new.exists() {
+                conflicts.push(format!("恢复副本同名冲突，已保留原件：{}", old.display()));
+                continue;
+            }
+            fs::rename(&old, &new)
+                .with_context(|| format!("迁移恢复副本失败：{}", old.display()))?;
+        }
+    }
+    ensure!(conflicts.is_empty(), "{}", conflicts.join("；"));
+    Ok(())
+}
+
 /// Qt 首次迁入和正常备份使用相同的项目及文件身份。
 pub(crate) fn backup_file_name(key: &str, path: &Path) -> String {
     let project = xxhash_rust::xxh3::xxh3_128(key.as_bytes());
-    format!("{project:032x}-{}", backup_name(path))
+    let file = xxhash_rust::xxh3::xxh3_64(path_text(path).to_lowercase().as_bytes());
+    format!("{project:032x}-{file:016x}.json")
 }
 
-fn backup_name(path: &Path) -> String {
+fn legacy_backup_name(path: &Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path_text(path).to_lowercase().hash(&mut hash);
@@ -3214,6 +3487,35 @@ fn ordered_edits(edits: &mut [(Range<usize>, String)]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_backup_names_migrate_once_without_overwriting_conflicts() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let dir = directory.path();
+        let store = dir.join("backup");
+        fs::create_dir(&store)?;
+        let key = "project:d:/sample";
+        let tab = Tab {
+            path: PathBuf::from("D:/sample/document.txt"),
+            caret: 0,
+            first_line: 0,
+        };
+        let project = xxhash_rust::xxh3::xxh3_128(key.as_bytes());
+        let old = store.join(format!("{project:032x}-{}", legacy_backup_name(&tab.path)));
+        let new = store.join(backup_file_name(key, &tab.path));
+        fs::write(&old, "旧副本")?;
+        migrate_backup_names(dir, &Session::default(), key, std::slice::from_ref(&tab))?;
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(&new)?, "旧副本");
+        fs::write(&old, "冲突副本")?;
+        assert!(
+            migrate_backup_names(dir, &Session::default(), key, std::slice::from_ref(&tab))
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&old)?, "冲突副本");
+        assert_eq!(fs::read_to_string(&new)?, "旧副本");
+        Ok(())
+    }
 
     #[test]
     fn tree_uses_qt_badge_names_and_highest_directory_priority() {

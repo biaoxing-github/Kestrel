@@ -133,6 +133,9 @@ public:
 	/// Retrieving positions outside the range of the buffer works and returns 0
 	[[nodiscard]] char CharAt(Sci::Position position) const noexcept;
 	[[nodiscard]] unsigned char UCharAt(Sci::Position position) const noexcept;
+	[[nodiscard]] const char *DiskCharsAt(Sci::Position position, Sci::Position &available) const noexcept {
+		return substance.At(position, available);
+	}
 	void GetCharRange(char *buffer, Sci::Position position, Sci::Position lengthRetrieve) const;
 	[[nodiscard]] char StyleAt(Sci::Position position) const noexcept;
 	void GetStyleRange(unsigned char *buffer, Sci::Position position, Sci::Position lengthRetrieve) const;

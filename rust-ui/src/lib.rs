@@ -6,6 +6,7 @@ macro_rules! startup_mark {
         crate::startup::mark($step);
     };
 }
+mod backup;
 mod commands;
 mod document;
 mod editor;

@@ -38,6 +38,7 @@ struct DiskText::Backing {
             const auto offset = static_cast<uint64_t>(start);
             view = static_cast<const char *>(MapViewOfFile(mapping, FILE_MAP_READ,
                 static_cast<DWORD>(offset >> 32), static_cast<DWORD>(offset), static_cast<SIZE_T>(mapped)));
+            // 快照打开后的映射失败不可恢复：通过 noexcept 调用时直接 terminate。
             if (!view) throw std::runtime_error("映射大文件快照失败");
         }
         available = start + mapped - position;
@@ -88,7 +89,7 @@ void DiskText::Open(const wchar_t *path, Sci::Position skip) {
             afterCr = ch == '\r';
             // 检查点表示下一位置；不落在尚待判定的 CR 或 CRLF 中间。
             if (at + 1 >= nextByteCheckpoint && !afterCr) {
-                byteCheckpoints.push_back({at + 1, originalLines - 1});
+                byteCheckpoints.push_back({originalLines - 1, at + 1});
                 nextByteCheckpoint = at + 1 + (1 << 16);
             }
         }
@@ -98,26 +99,54 @@ void DiskText::Open(const wchar_t *path, Sci::Position skip) {
         ++originalLines;
     }
 }
+// 联合两组检查点后，只逐块扫描两者中更靠近目标的剩余区间。
+DiskText::Checkpoint DiskText::Scan(Checkpoint mark, Sci::Position position, Sci::Line line) const noexcept {
+    while (mark.position < position && mark.line < line) {
+        Sci::Position available;
+        const auto *data = backing->At(mark.position, available);
+        const auto n = std::min(available, position - mark.position);
+        Sci::Position i = 0;
+        while (i < n && mark.line < line) {
+            const char ch = data[i++];
+            if (ch == '\r') {
+                // 下一字节可能位于另一映射窗口；仅在当前指针不再被使用时访问它。
+                const auto next = i < available ? data[i] : OriginalAt(mark.position + i);
+                if (next == '\n') {
+                    if (i == position - mark.position) return {mark.line, position};
+                    ++i;
+                }
+                ++mark.line;
+            } else if (ch == '\n') {
+                ++mark.line;
+            }
+        }
+        mark.position += i;
+    }
+    return mark;
+}
+
 Sci::Position DiskText::OriginalLineStart(Sci::Line line) const noexcept {
     if (line == originalLines) return originalLength;
     if (line < 0 || line > originalLines) return 0;
-    const auto &lineMark = checkpoints[static_cast<size_t>(line / 64)];
-    const auto candidate = std::upper_bound(byteCheckpoints.begin(), byteCheckpoints.end(), line,
-        [](Sci::Line target, const ByteCheckpoint &mark) { return target <= mark.line; });
-    const ByteCheckpoint mark = candidate == byteCheckpoints.begin()
-        ? ByteCheckpoint{lineMark.position, lineMark.line} : *(candidate - 1);
-    const auto scan = mark.line < line ? mark.position : lineMark.position;
-    auto current = mark.line;
-    auto at = scan;
-    if (scan == lineMark.position) current = lineMark.line;
-    while (current < line) {
-        const char ch = OriginalAt(at++);
-        if (ch == '\r' || ch == '\n') {
-            if (ch == '\r' && OriginalAt(at) == '\n') ++at;
-            ++current;
-        }
-    }
-    return at;
+    auto mark = checkpoints[static_cast<size_t>(line / 64)];
+    // 字节检查点可能已经进入这一行的正文，因此只接受更早的行。
+    const auto candidate = std::lower_bound(byteCheckpoints.begin(), byteCheckpoints.end(), line,
+        [](const Checkpoint &item, Sci::Line target) { return item.line < target; });
+    if (candidate != byteCheckpoints.begin() && (candidate - 1)->position > mark.position)
+        mark = *(candidate - 1);
+    return Scan(mark, originalLength, line).position;
+}
+
+Sci::Line DiskText::OriginalLineAt(Sci::Position position) const noexcept {
+    if (position <= 0) return 0;
+    if (position >= originalLength) return originalLines - 1;
+    const auto byPosition = [position](const auto &marks) {
+        return *(std::upper_bound(marks.begin(), marks.end(), position,
+            [](Sci::Position target, const Checkpoint &item) { return target < item.position; }) - 1);
+    };
+    const auto byLine = byPosition(checkpoints);
+    const auto byByte = byPosition(byteCheckpoints);
+    return Scan(byLine.position > byByte.position ? byLine : byByte, position, originalLines).line;
 }
 Sci::Position DiskText::Length() const noexcept { return backing ? length : memory.Length(); }
 size_t DiskText::Locate(Sci::Position position) const noexcept {
@@ -135,6 +164,16 @@ char DiskText::ValueAt(Sci::Position position) const noexcept {
     const auto &p = pieces[Locate(position)];
     const auto source = p.source + position - (p.end - p.length);
     return p.added ? added[source] : OriginalAt(source);
+}
+const char *DiskText::At(Sci::Position position, Sci::Position &available) const noexcept {
+    const auto &piece = pieces[Locate(position)];
+    const auto source = piece.source + position - (piece.end - piece.length);
+    available = piece.end - position;
+    if (piece.added) return added.data() + source;
+    Sci::Position mapped;
+    const auto *data = backing->At(source, mapped);
+    available = std::min(available, mapped);
+    return data;
 }
 void DiskText::GetRange(char *out, Sci::Position position, Sci::Position count) const {
     if (!backing) { memory.GetRange(out, position, count); return; }
@@ -160,6 +199,7 @@ void DiskText::GetRange(char *out, Sci::Position position, Sci::Position count) 
 }
 const char *DiskText::RangePointer(Sci::Position position, Sci::Position count) {
     if (!backing) return memory.RangePointer(position, count);
+    // RangePointer 经 CellBuffer 的 noexcept 路径调用；分配或映射失败时终止。
     range.resize(count);
     GetRange(range.data(), position, count);
     return range.c_str();

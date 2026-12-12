@@ -64,7 +64,6 @@ pub(crate) enum Notice {
         bytes: Vec<u8>,
     },
     Key(Chord),
-    Added(u8),
     Hover(usize),
     ViewChanged,
 }
@@ -98,9 +97,10 @@ struct Signals {
     child: HWND,
     wake: Waker,
     queue: RefCell<Vec<Notice>>,
-    shortcuts: Vec<Chord>,
+    shortcuts: RefCell<Vec<Chord>>,
     // 原生控件在绘制时才知道最长行和换行后的行数，只在范围改变时通知桌面层。
     extent: Cell<(isize, isize)>,
+    coordinates: Cell<Option<(usize, usize, usize)>>,
 }
 
 fn visible_lines(hwnd: HWND) -> isize {
@@ -171,6 +171,7 @@ fn shortcut(signals: &Signals, vk: u32) -> Option<Chord> {
     };
     signals
         .shortcuts
+        .borrow()
         .iter()
         .any(|&global| same_key(global, key))
         .then_some(key)
@@ -194,6 +195,9 @@ unsafe extern "system" fn parent_message(
             match header.code {
                 SCN_MODIFIED => {
                     let flags = notification.modification as u32;
+                    if flags & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT) != 0 {
+                        signals.coordinates.set(None);
+                    }
                     let length = notification.length as usize;
                     if flags & SC_MOD_INSERTTEXT != 0 {
                         let bytes = if length == 0 {
@@ -216,10 +220,7 @@ unsafe extern "system" fn parent_message(
                     }
                 }
                 SCN_CHARADDED if matches!(notification.ch, 10 | 13) => {
-                    signals
-                        .queue
-                        .borrow_mut()
-                        .push(Notice::Added(notification.ch as u8));
+                    indent_after_return(signals.child, notification.ch as u8);
                 }
                 SCN_DWELLSTART if position >= 0 => {
                     signals
@@ -268,7 +269,7 @@ unsafe extern "system" fn parent_message(
 
 /// 原生 HWND 全部由 GUI 线程创建、绘制和销毁。子类通知不持有工作台引用。
 pub(crate) struct Editor {
-    signals: Box<Signals>,
+    signals: *mut Signals,
     parent: HWND,
     shown: bool,
     // CPUI 报告的是其逻辑单位，子窗口位置存储为换算后的设备像素。
@@ -299,6 +300,11 @@ impl EditorSnapshot {
 }
 
 impl Editor {
+    fn signals(&self) -> &Signals {
+        // 独立分配，通过原始指针交给 Win32 回调；事件和快捷键仅经内部可变性更新。
+        unsafe { &*self.signals }
+    }
+
     pub fn new(parent: HWND, wake: Waker, shortcuts: Vec<Chord>) -> Result<Self> {
         use std::sync::OnceLock;
         static REGISTERED: OnceLock<bool> = OnceLock::new();
@@ -331,20 +337,21 @@ impl Editor {
         );
         let out = Self {
             parent,
-            signals: Box::new(Signals {
+            signals: Box::into_raw(Box::new(Signals {
                 child,
                 wake,
                 queue: RefCell::default(),
-                shortcuts,
+                shortcuts: RefCell::new(shortcuts),
                 extent: Cell::default(),
-            }),
+                coordinates: Cell::default(),
+            })),
             shown: false,
             bounds: [-1; 4],
             style_scale: 0.0,
             restore_line: None,
             popup_cutouts: [None; 2],
         };
-        let ptr = (&*out.signals as *const Signals) as usize;
+        let ptr = out.signals as usize;
         ensure!(
             unsafe { SetWindowSubclass(parent, Some(parent_message), child as usize, ptr) } != 0,
             "编辑器通知接线失败"
@@ -401,7 +408,7 @@ impl Editor {
     }
 
     fn call(&self, code: u32, wp: usize, lp: isize) -> isize {
-        unsafe { SendMessageW(self.signals.child, code, wp, lp) }
+        unsafe { SendMessageW(self.signals().child, code, wp, lp) }
     }
 
     /// 双轴占位由实际绘制范围决定，避免 Win32 原生滚动条改变编辑区宽度和配色。
@@ -414,7 +421,7 @@ impl Editor {
             + self.call(SCI_GETMARGINLEFT, 0, 0)
             + self.call(SCI_GETMARGINRIGHT, 0, 0);
         let line_height = self.call(SCI_TEXTHEIGHT, 0, 0);
-        let lines = visible_lines(self.signals.child);
+        let lines = visible_lines(self.signals().child);
         let scroll_width = self.call(SCI_GETSCROLLWIDTH, 0, 0);
         let wrapped = self.call(SCI_GETWRAPMODE, 0, 0) != 0;
         let px = |v: f32| (v * scale).round() as isize;
@@ -474,7 +481,7 @@ impl Editor {
             self.bounds = bounds;
             unsafe {
                 SetWindowPos(
-                    self.signals.child,
+                    self.signals().child,
                     null_mut(),
                     bounds[0],
                     bounds[1],
@@ -487,7 +494,7 @@ impl Editor {
         if !self.shown {
             self.shown = true;
             unsafe {
-                ShowWindow(self.signals.child, SW_SHOWNA);
+                ShowWindow(self.signals().child, SW_SHOWNA);
             }
         }
         if let Some(line) = self.restore_line.take() {
@@ -499,7 +506,7 @@ impl Editor {
         if self.shown {
             self.shown = false;
             unsafe {
-                ShowWindow(self.signals.child, SW_HIDE);
+                ShowWindow(self.signals().child, SW_HIDE);
             }
         }
     }
@@ -510,7 +517,7 @@ impl Editor {
             return None;
         }
         unsafe {
-            let hwnd = self.signals.child;
+            let hwnd = self.signals().child;
             let mut client = RECT::default();
             GetClientRect(hwnd, &mut client);
             let (width, height) = (client.right, client.bottom);
@@ -584,7 +591,7 @@ impl Editor {
             return;
         }
         unsafe {
-            let hwnd = self.signals.child;
+            let hwnd = self.signals().child;
             if cutouts.iter().any(Option::is_some) {
                 let region = CreateRectRgn(0, 0, w, h);
                 for [l, t, r, b] in cutouts.into_iter().flatten() {
@@ -612,11 +619,11 @@ impl Editor {
 
     pub fn focus(&self) {
         unsafe {
-            SetFocus(self.signals.child);
+            SetFocus(self.signals().child);
         }
     }
     pub fn focus_parent(&self) {
-        if unsafe { GetFocus() } == self.signals.child {
+        if unsafe { GetFocus() } == self.signals().child {
             unsafe {
                 SetFocus(self.parent);
             }
@@ -624,13 +631,13 @@ impl Editor {
     }
 
     pub fn notices(&self) -> Vec<Notice> {
-        self.signals.queue.take()
+        self.signals().queue.take()
     }
     pub fn shortcuts(&mut self, shortcuts: Vec<Chord>) {
-        self.signals.shortcuts = shortcuts;
+        self.signals().shortcuts.replace(shortcuts);
     }
     pub fn focused(&self) -> bool {
-        unsafe { GetFocus() == self.signals.child }
+        unsafe { GetFocus() == self.signals().child }
     }
     pub fn len(&self) -> usize {
         self.call(SCI_GETLENGTH, 0, 0) as usize
@@ -651,6 +658,7 @@ impl Editor {
             };
             let doc = self.call(SCI_CREATEDOCUMENT, 0, options as isize);
             self.call(SCI_SETDOCPOINTER, 0, doc);
+            self.signals().coordinates.set(None);
             self.call(SCI_RELEASEDOCUMENT, 0, doc);
             self.call(SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
         }
@@ -698,6 +706,7 @@ impl Editor {
         self.call(SCI_SETMODEVENTMASK, 0, 0);
         self.call(SCI_SETREADONLY, 0, 0);
         self.call(SCI_SETDOCPOINTER, 0, document);
+        self.signals().coordinates.set(None);
         self.call(SCI_RELEASEDOCUMENT, 0, document);
         self.call(SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
         self.set_eol(ending);
@@ -788,7 +797,7 @@ impl Editor {
         let mut bytes = vec![0; length + 1];
         self.call(SCI_GETTEXT, bytes.len(), bytes.as_mut_ptr() as isize);
         bytes.pop();
-        String::from_utf8(bytes).expect("Scintilla 文档使用 UTF-8")
+        String::from_utf8(bytes).expect("磁盘快照已解码为 UTF-8，普通文档同样使用 UTF-8")
     }
 
     /// 按 UTF-8 字符边界读取固定大小块，避免保存大文件时复制整个文档。
@@ -878,9 +887,17 @@ impl Editor {
 
     pub fn coordinates(&self) -> (usize, usize) {
         let pos = self.caret();
+        if let Some((cached, line, column)) = self.signals().coordinates.get()
+            && cached == pos
+        {
+            return (line, column);
+        }
         let line = self.call(SCI_LINEFROMPOSITION, pos, 0) as usize;
         let lo = self.call(SCI_POSITIONFROMLINE, line, 0) as usize;
         let count = self.call(SCI_COUNTCHARACTERS, lo, pos as isize) as usize;
+        self.signals()
+            .coordinates
+            .set(Some((pos, line + 1, count + 1)));
         (line + 1, count + 1)
     }
 
@@ -912,32 +929,6 @@ impl Editor {
             self.call(SCI_REPLACETARGET, value.len(), value.as_ptr() as isize);
         }
         self.call(SCI_ENDUNDOACTION, 0, 0);
-    }
-
-    pub fn indent_after_return(&self, ch: u8, width: usize) {
-        if ch == b'\r' && !matches!(self.eol(), Ending::Cr) {
-            return;
-        }
-        let line = self.call(SCI_LINEFROMPOSITION, self.caret(), 0) as usize;
-        if line == 0 || self.caret() != self.call(SCI_POSITIONFROMLINE, line, 0) as usize {
-            return;
-        }
-        let prev = self.line_range(line - 1).expect("已有上一行");
-        let text = self.slice(prev);
-        let indent = self.call(SCI_GETLINEINDENTATION, line - 1, 0);
-        let extra = if text.trim_end().ends_with(['{', ':']) {
-            width as isize
-        } else {
-            0
-        };
-        if indent + extra != 0 {
-            self.call(SCI_SETLINEINDENTATION, line, indent + extra);
-            self.call(
-                SCI_GOTOPOS,
-                self.call(SCI_GETLINEINDENTPOSITION, line, 0) as usize,
-                0,
-            );
-        }
     }
 
     pub fn set_language(&self, lang: &str) {
@@ -973,7 +964,7 @@ impl Editor {
         force: bool,
     ) {
         let zoom = prefs.scale();
-        let scale = unsafe { GetDpiForWindow(self.signals.child) } as f32 / 96.0 * zoom;
+        let scale = unsafe { GetDpiForWindow(self.signals().child) } as f32 / 96.0 * zoom;
         if self.style_scale == scale && !force {
             return;
         }
@@ -1142,12 +1133,28 @@ impl Editor {
         Ok(())
     }
 
+    pub fn visible_text(&self) -> (usize, usize) {
+        let first = self.first_line();
+        let last = first + self.call(SCI_LINESONSCREEN, 0, 0).max(1) as usize + 1;
+        let position = |line| {
+            let line = self.call(SCI_DOCLINEFROMVISIBLE, line, 0);
+            if line < 0 {
+                return self.len();
+            }
+            let byte = self.call(SCI_POSITIONFROMLINE, line as usize, 0);
+            if byte < 0 { self.len() } else { byte as usize }
+        };
+        (position(first), position(last))
+    }
+
     pub fn matches(
         &self,
         query: &str,
         regex: bool,
         case: bool,
         word: bool,
+        bounds: (usize, usize),
+        limit: usize,
     ) -> Result<Vec<Range<usize>>> {
         if query.is_empty() {
             return Ok(Vec::new());
@@ -1160,11 +1167,11 @@ impl Editor {
             | (if word { SCFIND_WHOLEWORD } else { 0 });
         self.call(SCI_SETSTATUS, SC_STATUS_OK as usize, 0);
         self.call(SCI_SETSEARCHFLAGS, flags as usize, 0);
-        let length = self.call(SCI_GETLENGTH, 0, 0) as usize;
-        let mut from = 0;
+        let (mut from, to) = bounds;
+        let backward = from > to;
         let mut found = Vec::new();
-        while from <= length {
-            self.call(SCI_SETTARGETRANGE, from, length as isize);
+        while if backward { from >= to } else { from <= to } {
+            self.call(SCI_SETTARGETRANGE, from, to as isize);
             let start = self.call(SCI_SEARCHINTARGET, query.len(), query.as_ptr() as isize);
             if start < 0 {
                 break;
@@ -1174,13 +1181,14 @@ impl Editor {
             if !word || self.call(SCI_ISRANGEWORD, start, end as isize) != 0 {
                 found.push(start..end);
             }
-            if end == length {
+            if found.len() == limit || (if backward { start } else { end }) == to {
                 break;
             }
-            from = if end > start {
-                end
-            } else {
-                self.call(SCI_POSITIONAFTER, end, 0) as usize
+            from = match (backward, end > start) {
+                (false, true) => end,
+                (true, true) => start,
+                (false, false) => self.call(SCI_POSITIONAFTER, end, 0) as usize,
+                (true, false) => self.call(SCI_POSITIONBEFORE, start, 0) as usize,
             };
         }
         ensure!(
@@ -1297,7 +1305,7 @@ impl Editor {
 
 impl Drop for Editor {
     fn drop(&mut self) {
-        let child = self.signals.child;
+        let child = self.signals().child;
         // Windows 也可能先因父窗口退出而销毁子窗口。
         unsafe {
             if IsWindow(self.parent) != 0 {
@@ -1307,7 +1315,49 @@ impl Drop for Editor {
                 RemovePropW(child, EDITOR_SIGNALS);
                 DestroyWindow(child);
             }
+            drop(Box::from_raw(self.signals));
         }
+    }
+}
+
+// 在换行通知内缩进，快速连续输入时光标仍位于新行的真实开头。
+fn indent_after_return(hwnd: HWND, ch: u8) {
+    let call = |code, wp, lp| unsafe { SendMessageW(hwnd, code, wp, lp) };
+    if ch == b'\r' && call(SCI_GETEOLMODE, 0, 0) != SC_EOL_CR as isize {
+        return;
+    }
+    let caret = call(SCI_GETCURRENTPOS, 0, 0);
+    let line = call(SCI_LINEFROMPOSITION, caret as usize, 0) as usize;
+    if line == 0 || caret != call(SCI_POSITIONFROMLINE, line, 0) {
+        return;
+    }
+    let mut at = call(SCI_GETLINEENDPOSITION, line - 1, 0);
+    let first = call(SCI_POSITIONFROMLINE, line - 1, 0);
+    let mut extra = 0;
+    while at > first {
+        let prev = call(SCI_POSITIONBEFORE, at as usize, 0);
+        let mut buf = [0u8; 4];
+        for (i, v) in buf.iter_mut().enumerate().take((at - prev) as usize) {
+            *v = call(SCI_GETCHARAT, prev as usize + i, 0) as u8;
+        }
+        let c = std::str::from_utf8(&buf[..(at - prev) as usize])
+            .expect("Scintilla 的字符边界位于 UTF-8 正文");
+        if !c.trim_end().is_empty() {
+            if c == "{" || c == ":" {
+                extra = call(SCI_GETTABWIDTH, 0, 0);
+            }
+            break;
+        }
+        at = prev;
+    }
+    let indent = call(SCI_GETLINEINDENTATION, line - 1, 0) + extra;
+    if indent != 0 {
+        call(SCI_SETLINEINDENTATION, line, indent);
+        call(
+            SCI_GOTOPOS,
+            call(SCI_GETLINEINDENTPOSITION, line, 0) as usize,
+            0,
+        );
     }
 }
 

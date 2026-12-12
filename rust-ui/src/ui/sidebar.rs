@@ -5,7 +5,7 @@ use crate::{
     document::{label, path_text},
     icons,
     preferences::Palette,
-    workbench::{Jump, Side, Workbench, num, rows, strv},
+    workbench::{Jump, Side, Workbench, num, strv},
 };
 use cpui::{IconName as Icon, Key, Sizing, Style, Ui};
 use std::path::{Path, PathBuf};
@@ -317,16 +317,7 @@ impl Workbench {
                     .disabled(self.git_op.is_some())
                     .clicked();
                 for staged in [true, false] {
-                    let items: Vec<_> = rows(&self.git_status["files"])
-                        .iter()
-                        .filter(|v| {
-                            if staged {
-                                !matches!(strv(&v["x"]), "." | "?" | "")
-                            } else {
-                                !matches!(strv(&v["y"]), "." | "")
-                            }
-                        })
-                        .collect();
+                    let items = &self.git_groups[usize::from(!staged)];
                     ui.key(staged, |ui| {
                         ui.container(Style::row().w_fill().h(23).items_center().gap(5))
                             .children(|ui| {
@@ -349,7 +340,7 @@ impl Workbench {
                             .w(Sizing::FILL)
                             .h(items.len().min(7) as f32 * 25.0)
                             .show(|ui, i| {
-                                let val = items[i];
+                                let val = &items[i];
                                 let path = strv(&val["path"]);
                                 let display = Path::new(path);
                                 let code = if staged {
@@ -598,18 +589,14 @@ impl Workbench {
 
     pub(super) fn problems(&mut self, ui: &mut Ui<'_>, pal: &Palette) {
         let mut open = None;
-        let items: Vec<_> = self
-            .diagnostics
-            .iter()
-            .flat_map(|(path, issues)| issues.iter().map(move |issue| (path, issue)))
-            .collect();
+        let items = &self.diagnostic_rows;
         if items.is_empty() {
             ui.container(Style::row().px(16).py(12)).children(|ui| {
                 muted(ui, "工作区没有诊断", pal);
             });
         } else {
             ui.list(items.len()).row_height(24).fill().show(|ui, i| {
-                let (path, issue) = items[i];
+                let (path, issue) = &items[i];
                 let file = Path::new(path);
                 let line = num(&issue["range"]["start"]["line"]);
                 let col = num(&issue["range"]["start"]["character"]);

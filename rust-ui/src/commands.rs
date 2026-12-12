@@ -202,22 +202,20 @@ impl Command {
     pub fn shortcut(&self, values: &Value) -> Option<Shortcut> {
         parse_binding(self.binding(values))
     }
-    pub fn matches(&self, values: &Value, chord: Chord) -> bool {
-        self.shortcut(values).and_then(to_native).is_some_and(|v| {
-            v.vk == chord.vk && v.ctrl == chord.ctrl && v.shift == chord.shift && v.alt == chord.alt
-        })
-    }
 }
 
-fn parse_binding(binding: &str) -> Option<Shortcut> {
+pub(crate) fn parse_binding(binding: &str) -> Option<Shortcut> {
     // 设置沿用 Qt 的 Ctrl+Shift+F 表示；CPUI 使用连字符分隔修饰键。
     let normalized = binding.replace('+', "-");
     Shortcut::parse(&normalized)
 }
 
-pub(crate) fn native_shortcuts(values: &Value) -> Vec<Chord> {
+pub(crate) fn bindings(values: &Value) -> Vec<(Cmd, Shortcut, Option<Chord>)> {
     ALL.iter()
-        .filter_map(|c| to_native(c.shortcut(values)?))
+        .filter_map(|cmd| {
+            let shortcut = cmd.shortcut(values)?;
+            Some((cmd.cmd, shortcut, to_native(shortcut)))
+        })
         .collect()
 }
 

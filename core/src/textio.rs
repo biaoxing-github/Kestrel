@@ -112,7 +112,7 @@ where
         for chunk in chunks {
             writer.write_chunk(chunk.as_ref())?;
         }
-        writer.text_writer_finish()
+        writer.finish()
     })()
     .with_context(|| format!("写入 {path} 失败"))
 }
@@ -189,10 +189,18 @@ impl TextWriter {
 
     /// 在 C++ 桥接边界验证编辑器提供的 UTF-8 字节。
     pub fn text_writer_chunk(&mut self, bytes: &[u8]) -> Result<()> {
-        self.write_chunk(std::str::from_utf8(bytes).context("编辑缓冲不是合法 UTF-8")?)
+        std::str::from_utf8(bytes)
+            .context("编辑缓冲不是合法 UTF-8")
+            .and_then(|text| self.write_chunk(text))
+            .map_err(|error| anyhow::anyhow!("{error:#}"))
     }
 
+    /// CXX 只传最外层的 Display；展开错误链以显示底层 Windows 错误。
     pub fn text_writer_finish(&mut self) -> Result<String> {
+        self.finish().map_err(|error| anyhow::anyhow!("{error:#}"))
+    }
+
+    fn finish(&mut self) -> Result<String> {
         if let Some(encoder) = self.encoder.as_mut() {
             let mut encoded = Vec::with_capacity(64);
             let (status, read) =

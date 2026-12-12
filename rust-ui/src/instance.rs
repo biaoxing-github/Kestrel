@@ -198,7 +198,7 @@ impl Instance {
             } else {
                 root.clone()
             };
-            if let Some(lease) = claim_or_forward(&directory, root, file.clone(), deadline)? {
+            if let Some(lease) = claim_or_forward(&directory, root, file.clone(), deadline, true)? {
                 let inbox = Rc::new(Inbox::default());
                 inbox.key.replace(lease.key.clone());
                 inbox.accepting.set(true);
@@ -235,7 +235,13 @@ impl Instance {
     }
 
     pub(crate) fn reserve(&self, root: PathBuf) -> Result<Option<Lease>> {
-        claim_or_forward(&self.directory, Some(root), None, Instant::now() + TIMEOUT)
+        claim_or_forward(
+            &self.directory,
+            Some(root),
+            None,
+            Instant::now() + TIMEOUT,
+            false,
+        )
     }
 
     /// 先准备好新路由再释放旧锁；失败仍保留旧工作区的窗口和队列。
@@ -361,6 +367,7 @@ fn claim_or_forward(
     root: Option<PathBuf>,
     file: Option<PathBuf>,
     deadline: Instant,
+    wait_for_registration: bool,
 ) -> Result<Option<Lease>> {
     let key = key(directory, root.as_deref());
     let registry = directory.join(format!("{key}.json"));
@@ -375,6 +382,7 @@ fn claim_or_forward(
             forward(&target, file, deadline)?;
             return Ok(None);
         }
+        ensure!(wait_for_registration, "项目正在切换，暂不能打开");
         ensure!(Instant::now() < deadline, "未找到已占用项目的窗口");
         thread::sleep(RETRY);
     }

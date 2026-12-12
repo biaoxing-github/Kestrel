@@ -625,9 +625,11 @@ int main(int argc, char** argv)
         QObject::connect(env.store, &BackupStore::written, &env.documents, [&, doc](const QString&, qint32 version) {
             if (version != doc->textVersion())
                 return;
-            // 故意再输入尚未提交的尾部，父进程随即强杀，恢复边界只能是上一份提交。
+            // 写入未提交尾部后暂停事件循环，避免父进程来不及强杀时，下一轮防抖又提交了尾部。
             doc->view()->sci(SCI_APPENDTEXT, 14, sptr_t("-not-committed"));
             output({{"stage", "written"}});
+            std::getchar();
+            app.exit(5);
         });
         replace(doc, restoredText);
         doc->view()->sci(SCI_GOTOPOS, 7);

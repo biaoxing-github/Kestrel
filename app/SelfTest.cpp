@@ -258,8 +258,12 @@ struct RecoveryRun {
                       QString::fromUtf8(row.second) +
                           QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact)));
         const auto restored = QJsonDocument::fromJson(reader.readAllStandardOutput().trimmed()).object();
-        st->check(ended && committed && readerStarted && writer.exitStatus() == QProcess::CrashExit &&
-                      reader.exitCode() == 0 && restored.value("ok").toBool(),
+        const bool restoredAfterKill = ended && committed && readerStarted && writer.exitStatus() == QProcess::CrashExit &&
+                      reader.exitCode() == 0 && restored.value("ok").toBool();
+        if (!restoredAfterKill)
+            qWarning() << "恢复夹具提交/读取" << ended << committed << readerStarted << writer.exitStatus()
+                       << writer.exitCode() << reader.exitStatus() << reader.exitCode() << writerOutput << restored;
+        st->check(restoredAfterKill,
                   "崩溃恢复：真实子进程强杀后新进程恢复完整已提交快照，未提交尾部不冒充恢复");
         if (!ended)
             for (auto* process : {&logic, &writer, &reader})

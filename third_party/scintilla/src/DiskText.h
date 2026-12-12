@@ -17,8 +17,8 @@ class DiskText {
     Sci::Position length = 0;
     struct Checkpoint { Sci::Line line; Sci::Position position; };
     std::vector<Checkpoint> checkpoints;
-    struct ByteCheckpoint { Sci::Position position; Sci::Line line; };
-    std::vector<ByteCheckpoint> byteCheckpoints;
+    std::vector<Checkpoint> byteCheckpoints;
+    Checkpoint Scan(Checkpoint mark, Sci::Position position, Sci::Line line) const noexcept;
     Sci::Line originalLines = 1;
     Sci::Position originalLength = 0;
     size_t Locate(Sci::Position position) const noexcept;
@@ -34,7 +34,10 @@ public:
     char ValueAt(Sci::Position position) const noexcept;
     char OriginalAt(Sci::Position position) const noexcept;
     Sci::Position OriginalLineStart(Sci::Line line) const noexcept;
+    Sci::Line OriginalLineAt(Sci::Position position) const noexcept;
     Sci::Line OriginalLines() const noexcept { return originalLines; }
+    // 指针仅在下一次访问映射窗口或编辑之前有效。
+    const char *At(Sci::Position position, Sci::Position &available) const noexcept;
     void GetRange(char *out, Sci::Position position, Sci::Position count) const;
     const char *RangePointer(Sci::Position position, Sci::Position count);
     const char *BufferPointer();
