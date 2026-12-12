@@ -6281,17 +6281,24 @@ sptr_t Editor::BytesResult(Scintilla::sptr_t lParam, std::string_view sv) noexce
 	return sv.length();
 }
 
+// 创建不绑定窗口的文档；成功后调用方持有一个引用，索引内容已移交文档。
+extern "C" IDocumentEditable *KestrelCreateDiskDocument(const wchar_t *path,
+	Sci::Position skip, DiskText::Index *prepared) noexcept {
+	try {
+		auto doc = std::make_unique<Document>(DocumentOption::StylesNone | DocumentOption::TextLarge);
+		doc->OpenDisk(path, skip, prepared);
+		doc->AddRef();
+		return doc.release()->AsDocumentEditable();
+	} catch (const std::exception &) {
+		return nullptr;
+	}
+}
+
 sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
 	// 私有消息不进入上游生成的枚举；失败保持现有文档不变，由动作入口报告。
 	if (static_cast<unsigned int>(iMessage) == SCI_CREATEDISKDOCUMENT) {
-		try {
-			auto doc = std::make_unique<Document>(DocumentOption::StylesNone | DocumentOption::TextLarge);
-			doc->OpenDisk(reinterpret_cast<const wchar_t *>(lParam), static_cast<Sci::Position>(wParam));
-			doc->AddRef();
-			return SPtrFromPtr(doc.release()->AsDocumentEditable());
-		} catch (const std::exception &) {
-			return 0;
-		}
+		return SPtrFromPtr(KestrelCreateDiskDocument(reinterpret_cast<const wchar_t *>(lParam),
+			static_cast<Sci::Position>(wParam), nullptr));
 	}
 	if (static_cast<unsigned int>(iMessage) == SCI_ISDISKDOCUMENT) return pdoc->IsDisk();
 	//Platform::DebugPrintf("S start wnd proc %d %d %d\n",iMessage, wParam, lParam);

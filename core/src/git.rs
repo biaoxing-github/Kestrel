@@ -123,7 +123,7 @@ struct GitProgram {
 }
 impl GitProgram {
     fn resolve() -> Result<Self> {
-        let output = crate::proc::command("git")
+        let output = git_command("git", true)
             .arg("--exec-path")
             .output()
             .context("定位 Git 可执行文件")?;
@@ -180,6 +180,22 @@ fn git_home() -> Option<OsString> {
     }
     std::env::var_os("USERPROFILE")
 }
+/// 只读查询通过管道收发，不需要 Windows 为每次调用分配隐藏控制台。
+/// 写操作可能调用用户提交钩子，保留原有控制台行为。
+fn git_command(executable: &str, read: bool) -> std::process::Command {
+    if read {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+            let mut command = std::process::Command::new(executable);
+            command.creation_flags(DETACHED_PROCESS);
+            return command;
+        }
+    }
+    crate::proc::command(executable)
+}
+
 fn git(
     program: &GitProgram,
     root: &Path,
@@ -187,7 +203,7 @@ fn git(
     input: Option<&str>,
     read: bool,
 ) -> Result<Vec<u8>> {
-    let mut command = crate::proc::command(&program.executable);
+    let mut command = git_command(&program.executable, read);
     // 参考 Git for Windows 包装程序行为；HOME/PLINK_PROTOCOL 由 Git 自身初始化。
     command.env("PATH", &program.path).env("MSYSTEM", "MINGW64");
     command

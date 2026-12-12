@@ -1,6 +1,6 @@
-Kestrel v0.1.3 · Rust Windows x64 · 第三方组件与许可
+Kestrel v0.1.4 · Rust Windows x64 · 第三方组件与许可
 锁定依赖见 rust-ui/Cargo.lock，组件声明取自 Cargo 包和对应上游源码。
-许可原文按组件版本归档。nucleo-matcher（MPL-2.0）原始源码随 v0.1.3 Release 提供。
+许可原文按组件版本归档。nucleo-matcher（MPL-2.0）原始源码随 v0.1.4 Release 提供。
 CPUI 渲染层源自 Winc；Kestrel 修改后的 cpui-render、Scintilla、Lexilla、Alacritty Terminal 和 notify 随版本源码提供。
 MSVC 应用本地 VC143 运行库由 Build Tools 的可再分发目录提供。
 图标使用 Lucide/Feather；主题保留原有来源。

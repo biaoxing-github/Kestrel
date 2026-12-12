@@ -2,6 +2,10 @@
 #include <cstdint>
 #include <cassert>
 #include <algorithm>
+#include <bit>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -48,7 +52,7 @@ struct DiskText::Backing {
 
 DiskText::DiskText() = default;
 DiskText::~DiskText() = default;
-void DiskText::Open(const wchar_t *path, Sci::Position skip) {
+void DiskText::Open(const wchar_t *path, Sci::Position skip, Index *prepared) {
     auto next = std::make_unique<Backing>();
     next->file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -65,39 +69,74 @@ void DiskText::Open(const wchar_t *path, Sci::Position skip) {
     length = next->size - skip;
     backing = std::move(next);
     if (length) pieces.push_back({length, 0, length, false});
-    originalLength = length;
-    checkpoints.push_back({0, 0});
-    byteCheckpoints.push_back({0, 0});
-    Sci::Position nextByteCheckpoint = 1 << 16;
-    // 行索引按 64 行稀疏；字节检查点同时限制超长单行的定位扫描距离。
-    Sci::Position at = 0;
-    bool afterCr = false;
-    while (at < length) {
-        Sci::Position available;
-        const char *data = backing->At(at, available);
-        for (Sci::Position i = 0; i < available; ++i, ++at) {
-            const char ch = data[i];
-            // 延后 CR 的行首提交，跨窗口 CRLF 也只产生一个换行。
-            if (afterCr && ch != '\n') {
-                if (originalLines % 64 == 0) checkpoints.push_back({originalLines, at});
-                ++originalLines;
-            }
-            if (ch == '\n') {
-                if (originalLines % 64 == 0) checkpoints.push_back({originalLines, at + 1});
-                ++originalLines;
-            }
-            afterCr = ch == '\r';
-            // 检查点表示下一位置；不落在尚待判定的 CR 或 CRLF 中间。
-            if (at + 1 >= nextByteCheckpoint && !afterCr) {
-                byteCheckpoints.push_back({originalLines - 1, at + 1});
-                nextByteCheckpoint = at + 1 + (1 << 16);
-            }
+    if (prepared) {
+        if (prepared->length != length) throw std::runtime_error("索引与快照长度不一致");
+        index = std::move(*prepared);
+    } else {
+        // Qt 只提供快照路径，仍由同一个扫描器从映射窗口建索引。
+        while (index.length < length) {
+            Sci::Position available;
+            const char *data = backing->At(index.length, available);
+            index.Append(data, available);
         }
     }
-    if (afterCr) {
-        if (originalLines % 64 == 0) checkpoints.push_back({originalLines, length});
-        ++originalLines;
+    if (index.afterCr) index.AddLine(length);
+}
+
+void DiskText::Index::AddLine(Sci::Position start) {
+    if (count % 64 == 0) lines.push_back({count, start});
+    ++count;
+}
+
+void DiskText::Index::Append(const char *data, Sci::Position size) {
+    if (lines.empty()) {
+        lines.push_back({0, 0});
+        bytes.push_back({0, 0});
     }
+    while (size > 0) {
+        // 只在块尾保留待定的 CR；下一块以 LF 开头时由 LF 提交行首。
+        if (afterCr && data[0] != '\n') AddLine(length);
+        const Sci::Position blockSize = std::min<Sci::Position>(size, 1 << 16);
+        afterCr = data[blockSize - 1] == '\r';
+        const Sci::Position end = blockSize - afterCr;
+        Sci::Position i = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+        // 一次找出 16 字节中的换行符。只遍历命中位，块末留一字节判定跨向量 CRLF。
+        for (; i + 16 < blockSize; i += 16) {
+            const auto block = _mm_loadu_si128(reinterpret_cast<const __m128i *>(data + i));
+            const auto lf = _mm_cmpeq_epi8(block, _mm_set1_epi8('\n'));
+            const auto cr = _mm_cmpeq_epi8(block, _mm_set1_epi8('\r'));
+            unsigned int breaks = _mm_movemask_epi8(_mm_or_si128(lf, cr));
+            while (breaks) {
+                const auto offset = i + std::countr_zero(breaks);
+                if (data[offset] == '\n' || data[offset + 1] != '\n') AddLine(length + offset + 1);
+                breaks &= breaks - 1;
+            }
+        }
+#endif
+        for (; i < end; ++i) {
+            if (data[i] == '\n' || (data[i] == '\r' && data[i + 1] != '\n')) AddLine(length + i + 1);
+        }
+        // 块尾 CR 尚未计入行数，字节检查点也必须落在它之前。
+        bytes.push_back({count - 1, length + end});
+        length += blockSize;
+        data += blockSize;
+        size -= blockSize;
+    }
+}
+
+// Rust 写快照时同步借用当前块。异常不得穿越 C ABI，失败时仍由调用方释放索引。
+extern "C" bool KestrelIndexAppend(DiskText::Index **index, const char *data, size_t size) noexcept {
+    try {
+        if (!*index) *index = new DiskText::Index();
+        (*index)->Append(data, static_cast<Sci::Position>(size));
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+extern "C" void KestrelIndexFree(DiskText::Index *index) noexcept {
+    delete index;
 }
 // 联合两组检查点后，只逐块扫描两者中更靠近目标的剩余区间。
 DiskText::Checkpoint DiskText::Scan(Checkpoint mark, Sci::Position position, Sci::Line line) const noexcept {
@@ -126,27 +165,27 @@ DiskText::Checkpoint DiskText::Scan(Checkpoint mark, Sci::Position position, Sci
 }
 
 Sci::Position DiskText::OriginalLineStart(Sci::Line line) const noexcept {
-    if (line == originalLines) return originalLength;
-    if (line < 0 || line > originalLines) return 0;
-    auto mark = checkpoints[static_cast<size_t>(line / 64)];
+    if (line == index.count) return index.length;
+    if (line < 0 || line > index.count || !index.length) return 0;
+    auto mark = index.lines[static_cast<size_t>(line / 64)];
     // 字节检查点可能已经进入这一行的正文，因此只接受更早的行。
-    const auto candidate = std::lower_bound(byteCheckpoints.begin(), byteCheckpoints.end(), line,
+    const auto candidate = std::lower_bound(index.bytes.begin(), index.bytes.end(), line,
         [](const Checkpoint &item, Sci::Line target) { return item.line < target; });
-    if (candidate != byteCheckpoints.begin() && (candidate - 1)->position > mark.position)
+    if (candidate != index.bytes.begin() && (candidate - 1)->position > mark.position)
         mark = *(candidate - 1);
-    return Scan(mark, originalLength, line).position;
+    return Scan(mark, index.length, line).position;
 }
 
 Sci::Line DiskText::OriginalLineAt(Sci::Position position) const noexcept {
     if (position <= 0) return 0;
-    if (position >= originalLength) return originalLines - 1;
+    if (position >= index.length) return index.count - 1;
     const auto byPosition = [position](const auto &marks) {
         return *(std::upper_bound(marks.begin(), marks.end(), position,
             [](Sci::Position target, const Checkpoint &item) { return target < item.position; }) - 1);
     };
-    const auto byLine = byPosition(checkpoints);
-    const auto byByte = byPosition(byteCheckpoints);
-    return Scan(byLine.position > byByte.position ? byLine : byByte, position, originalLines).line;
+    const auto byLine = byPosition(index.lines);
+    const auto byByte = byPosition(index.bytes);
+    return Scan(byLine.position > byByte.position ? byLine : byByte, position, index.count).line;
 }
 Sci::Position DiskText::Length() const noexcept { return backing ? length : memory.Length(); }
 size_t DiskText::Locate(Sci::Position position) const noexcept {

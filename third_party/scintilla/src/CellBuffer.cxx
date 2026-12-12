@@ -351,8 +351,8 @@ char SplitView::CharAt(size_t position) const noexcept {
 	return 0;
 }
 
-void CellBuffer::OpenDisk(const wchar_t *path, Sci::Position skip) {
-	substance.Open(path, skip);
+void CellBuffer::OpenDisk(const wchar_t *path, Sci::Position skip, DiskText::Index *prepared) {
+	substance.Open(path, skip, prepared);
 	auto lines = std::make_unique<LineVector<Sci::Position>>();
 	lines->OpenDisk(&substance);
 	lines->SetPerLine(perLine);

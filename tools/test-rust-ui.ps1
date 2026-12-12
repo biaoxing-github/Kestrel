@@ -583,6 +583,27 @@ try {
         Close-App
     }
 
+    Run-Case 'startup-disk-index' {
+        param($dir)
+        # BOM 占 3 字节，让第 64 个换行的 CR 落在首块最后一字节，LF 在下一块。
+        $file = Join-Path $dir 'indexed.txt'
+        $prefix = ("x`n" * 63) + ('a' * (8192 - 3 - 126 - 1)) + "`r`n"
+        $body = ("0123456789abcdef" * 4096) + "`r"
+        [IO.File]::WriteAllText($file, $prefix + ($body * 161), $utf8Bom)
+        Open-App $file
+        $ed = Editor
+        $end = $prefix.Length + 161 * $body.Length
+        Assert-Case ((Sci $ed 2006) -eq $end -and (Sci $ed 2154) -eq 226 -and
+            (Sci $ed 2167 64) -eq $prefix.Length -and (Sci $ed 2166 ($prefix.Length-1)) -eq 63 -and
+            (Sci $ed 2167 192) -eq ($prefix.Length + 128 * $body.Length) -and
+            (Sci $ed 2167 225) -eq $end) '启动索引的 BOM、跨块 CRLF、独立 CR 或末行偏移不符'
+        # 预读时推迟的仓库查询必须自行完成，不能靠用户打开 Git 面板才启动。
+        $branch = git -C $project branch --show-current
+        if (!$branch) { $branch = git -C $project rev-parse --short=8 HEAD }
+        [void](Wait-Ui $branch Button)
+        Close-App
+    }
+
     Run-Case 'disk-search-104mib' {
         # 夹具放在系统临时目录，实际打开的工作区仍是当前项目。
         $temp = [IO.Directory]::CreateTempSubdirectory('KestrelDiskFind-')

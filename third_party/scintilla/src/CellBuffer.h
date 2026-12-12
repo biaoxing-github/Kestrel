@@ -127,7 +127,7 @@ public:
 	CellBuffer &operator=(const CellBuffer &) = delete;
 	CellBuffer &operator=(CellBuffer &&) = delete;
 	~CellBuffer() noexcept;
-	void OpenDisk(const wchar_t *path, Sci::Position skip);
+	void OpenDisk(const wchar_t *path, Sci::Position skip, DiskText::Index *prepared);
 	bool IsDisk() const noexcept { return substance.IsDisk(); }
 
 	/// Retrieving positions outside the range of the buffer works and returns 0

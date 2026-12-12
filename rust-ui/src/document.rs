@@ -1,4 +1,5 @@
 //! 磁盘与编辑器契约；正文、撤销和选区由 Scintilla 持有。
+use crate::editor::DiskIndex;
 use anyhow::{Context, Result, bail};
 use kestrel_core::textio;
 use serde_json::{Value, json};
@@ -111,7 +112,8 @@ impl Stamp {
 
 pub(crate) struct DiskFile {
     pub text: String,
-    pub snapshot: Option<kestrel_core::disk_snapshot::DiskSnapshot>,
+    /// 索引与其来源快照一起交付，避免切换文件或重载时错配。
+    pub snapshot: Option<(kestrel_core::disk_snapshot::DiskSnapshot, DiskIndex)>,
     pub encoding: String,
     pub bom: bool,
     pub readonly: bool,
@@ -121,12 +123,51 @@ pub(crate) struct DiskFile {
 
 pub(crate) const PLAIN_TEXT_BYTES: u64 = 10 * 1024 * 1024;
 
+/// 只提前准备启动时明确指定、无需确认的磁盘文档。结果只交给第一帧。
+pub(crate) struct StartupRead {
+    path: PathBuf,
+    stamp: Stamp,
+    worker: std::thread::JoinHandle<Result<DiskFile>>,
+}
+
+impl StartupRead {
+    /// 预判失败时仍走正常打开入口，由它报告路径、权限和文件类型错误。
+    pub fn start(path: &Path, limit: u64) -> Option<Self> {
+        let info = fs::metadata(path).ok()?;
+        if !info.is_file() || info.len() <= PLAIN_TEXT_BYTES || info.len() > limit {
+            return None;
+        }
+        let stamp = Stamp {
+            len: info.len(),
+            modified: info.modified().ok()?,
+        };
+        let path = real_path(path).ok()?;
+        let source = path.clone();
+        let worker = std::thread::Builder::new()
+            .name("startup-file".into())
+            .spawn(move || DiskFile::read(&source, stamp, false))
+            .expect("创建启动文件预读线程");
+        Some(Self {
+            path,
+            stamp,
+            worker,
+        })
+    }
+
+    /// 启动过程中可能收到转发请求、切换目标或发生外部改写，旧结果不能装入新文档。
+    pub fn take_for(self, path: &Path, stamp: Stamp) -> Option<Result<DiskFile>> {
+        (self.path == path && self.stamp == stamp)
+            .then(|| self.worker.join().expect("启动文件预读线程异常退出"))
+    }
+}
+
 impl DiskFile {
     /// 大文件转成固定 UTF-8 快照；正文由编辑控件按可见区域读取。
     pub fn read(path: &Path, stamp: Stamp, force_readonly: bool) -> Result<Self> {
         let large = stamp.len > PLAIN_TEXT_BYTES;
         if large {
-            let snapshot = kestrel_core::disk_snapshot::read(&path_text(path))?;
+            let (snapshot, index) =
+                kestrel_core::disk_snapshot::read_indexed(&path_text(path), DiskIndex::append)?;
             return Ok(Self {
                 stamp,
                 text: String::new(),
@@ -134,7 +175,7 @@ impl DiskFile {
                 bom: snapshot.bom,
                 readonly: snapshot.lossy || force_readonly,
                 large,
-                snapshot: Some(snapshot),
+                snapshot: Some((snapshot, index)),
             });
         }
         let loaded = textio::read(&path_text(path))?;

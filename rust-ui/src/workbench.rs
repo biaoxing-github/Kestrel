@@ -297,6 +297,10 @@ pub(crate) struct Workbench {
     settings_due: bool,
     theme_dirty: bool,
     startup_file: Option<PathBuf>,
+    /// 启动文件与 CPUI 创建窗口并行，恢复副本仍优先于磁盘内容。
+    startup_read: Option<document::StartupRead>,
+    /// 磁盘文档不依赖 Git 镜像，让仓库探测避开启动时的快照和首帧布局。
+    git_after_layout: bool,
     next: u64,
     epoch: u64,
     search_gen: u64,
@@ -357,7 +361,7 @@ impl Workbench {
             194.0
         };
         let bindings = commands::bindings(&prefs.values);
-        Ok(Self {
+        let mut app = Self {
             prefs,
             bindings,
             diagnostic_rows: Vec::new(),
@@ -428,6 +432,8 @@ impl Workbench {
             settings_due: false,
             theme_dirty: false,
             startup_file,
+            startup_read: None,
+            git_after_layout: false,
             next: 0,
             epoch: 0,
             search_gen: 0,
@@ -446,7 +452,11 @@ impl Workbench {
             backup_writer: None,
             pending_jump: None,
             native_commands: Vec::new(),
-        })
+        };
+        if let Some(path) = &app.startup_file {
+            app.startup_read = document::StartupRead::start(path, app.large_file_limit());
+        }
+        Ok(app)
     }
 
     pub fn service(&self) -> &Services {
@@ -659,7 +669,10 @@ impl Workbench {
         self.configure();
         self.service().tasks.open(self.epoch, &root, &tasks_file);
         self.configure_tasks();
-        self.service().git.open(self.epoch, &root);
+        self.git_after_layout = self.startup_read.is_some();
+        if !self.git_after_layout {
+            self.service().git.open(self.epoch, &root);
+        }
         for tab in project.tabs {
             let recovery_pending = self.backup_path(&tab.path).is_file();
             if tab.path.exists() || recovery_pending {
@@ -802,12 +815,13 @@ impl Workbench {
     }
 
     pub fn editor_for_frame(&mut self, parent: HWND, waker: cpui::Waker) {
+        let startup_read = self.startup_read.take();
         let Some(id) = self.active else {
             return;
         };
         let index = self.index(id).expect("活动标签存在");
         if self.tabs[index].editor.is_none() {
-            let result = self.load_editor(index, parent, waker);
+            let result = self.load_editor(index, parent, waker, startup_read);
             if self.result(result).is_none() {
                 self.remove_tab(id);
                 return;
@@ -821,7 +835,13 @@ impl Workbench {
         }
     }
 
-    fn load_editor(&mut self, index: usize, parent: HWND, waker: cpui::Waker) -> Result<()> {
+    fn load_editor(
+        &mut self,
+        index: usize,
+        parent: HWND,
+        waker: cpui::Waker,
+        startup_read: Option<document::StartupRead>,
+    ) -> Result<()> {
         startup_mark!("editor load start");
         let path = self.tabs[index].path.clone();
         let force = self.tabs[index].force;
@@ -856,12 +876,19 @@ impl Workbench {
                 )
             }
             None => {
-                let disk = DiskFile::read(&path, Stamp::read(&path)?, force)?;
-                let ending = disk.snapshot.as_ref().map(|snapshot| match snapshot.eol {
-                    0 => Ending::CrLf,
-                    1 => Ending::Cr,
-                    _ => Ending::Lf,
-                });
+                let stamp = Stamp::read(&path)?;
+                let disk = startup_read
+                    .filter(|_| !force)
+                    .and_then(|read| read.take_for(&path, stamp))
+                    .unwrap_or_else(|| DiskFile::read(&path, stamp, force))?;
+                let ending = disk
+                    .snapshot
+                    .as_ref()
+                    .map(|(snapshot, _)| match snapshot.eol {
+                        0 => Ending::CrLf,
+                        1 => Ending::Cr,
+                        _ => Ending::Lf,
+                    });
                 (
                     disk.text,
                     disk.encoding,
@@ -892,16 +919,13 @@ impl Workbench {
                 .collect(),
         )?;
         startup_mark!("editor control created");
-        if let Some(snapshot) = disk_snapshot.as_ref() {
-            control.install_disk(
-                snapshot.snapshot_path(),
-                snapshot.snapshot_skip(),
-                readonly,
-                ending.unwrap_or(Ending::Lf),
-            )?;
+        let disk_snapshot = if let Some((snapshot, lines)) = disk_snapshot {
+            control.install_disk(&snapshot, lines, readonly, ending.unwrap_or(Ending::Lf))?;
+            Some(snapshot)
         } else {
             control.install(&text, readonly, plain);
-        }
+            None
+        };
         startup_mark!("editor text installed");
         if recovered {
             if let Some(eol) = ending {
@@ -1377,7 +1401,7 @@ impl Workbench {
                 tab.version + 1,
             )
         };
-        let caret = if let Some(snapshot) = data.snapshot.as_ref() {
+        let caret = if let Some((snapshot, _)) = data.snapshot.as_ref() {
             let mut position = caret.min(snapshot.utf8_len()? as usize);
             while !snapshot.is_utf8_boundary(position as u64)? {
                 position -= 1;
@@ -1390,26 +1414,21 @@ impl Workbench {
             }
             position
         };
-        {
+        let disk_snapshot = {
             let view = self.tabs[index]
                 .editor
                 .as_mut()
                 .expect("重载使用已有的编辑控件");
-            let replaced = if let Some(snapshot) = data.snapshot.as_ref() {
+            let (replaced, snapshot) = if let Some((snapshot, lines)) = data.snapshot {
                 let ending = match snapshot.eol {
                     0 => Ending::CrLf,
                     1 => Ending::Cr,
                     _ => Ending::Lf,
                 };
-                view.install_disk(
-                    snapshot.snapshot_path(),
-                    snapshot.snapshot_skip(),
-                    data.readonly,
-                    ending,
-                )?;
-                true
+                view.install_disk(&snapshot, lines, data.readonly, ending)?;
+                (true, Some(snapshot))
             } else {
-                view.install(&data.text, data.readonly, plain)
+                (view.install(&data.text, data.readonly, plain), None)
             };
             if language_changed || replaced {
                 view.set_language(language);
@@ -1419,7 +1438,8 @@ impl Workbench {
             if language_changed || replaced {
                 self.settings_due = true;
             }
-        }
+            snapshot
+        };
         {
             let tab = &mut self.tabs[index];
             tab.encoding = data.encoding;
@@ -1433,7 +1453,7 @@ impl Workbench {
             tab.version = version;
             tab.sync_at = None;
             tab.backup_at = None;
-            tab.disk_snapshot = data.snapshot;
+            tab.disk_snapshot = disk_snapshot;
         }
         self.diagnostics.remove(&path_text(&path));
         self.update_diagnostics();
@@ -1810,6 +1830,15 @@ impl Workbench {
     }
 
     pub fn tick(&mut self, ui: &mut cpui::Ui<'_>) {
+        if self.git_after_layout {
+            if self.startup_read.is_some() {
+                // editor_for_frame 消费预读后，下一帧即启动，不依赖键盘或鼠标事件。
+                ui.request_repaint();
+            } else {
+                self.git_after_layout = false;
+                self.service().git.open(self.epoch, &self.root_text());
+            }
+        }
         if let Some(error) = self.backup_writer.as_ref().and_then(BackupWriter::error) {
             self.message(error);
         }
@@ -1969,7 +1998,6 @@ impl Workbench {
                     Notice::Hover(point) if active && self.overlay == Overlay::None => {
                         hover = Some(point)
                     }
-                    Notice::ViewChanged => {}
                     _ => {}
                 }
             }

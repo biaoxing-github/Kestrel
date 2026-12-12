@@ -44,6 +44,34 @@ use sci::*;
 
 unsafe extern "C" {
     fn Scintilla_RegisterClasses(module: *mut c_void) -> i32;
+    fn KestrelIndexAppend(index: &mut *mut c_void, data: *const u8, size: usize) -> bool;
+    fn KestrelIndexFree(index: *mut c_void);
+    fn KestrelCreateDiskDocument(path: *const u16, skip: isize, index: *mut c_void) -> *mut c_void;
+}
+
+/// 只在快照构建期间拥有 C++ 稀疏索引，安装时把两个向量移交磁盘文档。
+#[derive(Default)]
+pub(crate) struct DiskIndex(*mut c_void);
+
+// 索引只含数字和独占向量，不持有窗口、线程局部对象或输入块引用。
+unsafe impl Send for DiskIndex {}
+
+impl DiskIndex {
+    /// 追加一块 UTF-8 正文，前一块末尾的 CR 由扫描器保留至本块判定。
+    pub fn append(&mut self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            unsafe { KestrelIndexAppend(&mut self.0, bytes.as_ptr(), bytes.len()) },
+            "无法建立大文件行索引"
+        );
+        Ok(())
+    }
+}
+
+impl Drop for DiskIndex {
+    fn drop(&mut self) {
+        // 包括读盘失败、转码重建、预读作废和移交后的空索引。
+        unsafe { KestrelIndexFree(self.0) };
+    }
 }
 unsafe extern "system" {
     fn CreateLexer(name: *const c_char) -> *mut c_void;
@@ -65,7 +93,6 @@ pub(crate) enum Notice {
     },
     Key(Chord),
     Hover(usize),
-    ViewChanged,
 }
 
 #[repr(C)]
@@ -96,11 +123,21 @@ struct Notification {
 struct Signals {
     child: HWND,
     wake: Waker,
+    /// 一轮原生绘制会同时报告选区、滚动条和尺寸变化，合并为一次工作台更新。
+    wake_pending: Cell<bool>,
     queue: RefCell<Vec<Notice>>,
     shortcuts: RefCell<Vec<Chord>>,
     // 原生控件在绘制时才知道最长行和换行后的行数，只在范围改变时通知桌面层。
     extent: Cell<(isize, isize)>,
     coordinates: Cell<Option<(usize, usize, usize)>>,
+}
+
+impl Signals {
+    fn request_update(&self) {
+        if !self.wake_pending.replace(true) {
+            self.wake.wake();
+        }
+    }
 }
 
 fn visible_lines(hwnd: HWND) -> isize {
@@ -153,7 +190,7 @@ unsafe extern "system" fn route_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 && let Some(key) = shortcut(signals, msg.wParam as u32)
             {
                 signals.queue.borrow_mut().push(Notice::Key(key));
-                signals.wake.wake();
+                signals.request_update();
                 msg.message = WM_NULL;
             }
         }
@@ -228,12 +265,6 @@ unsafe extern "system" fn parent_message(
                         .borrow_mut()
                         .push(Notice::Hover(position as usize));
                 }
-                SCN_UPDATEUI
-                    if notification.updated as u32 & (SC_UPDATE_SELECTION | SC_UPDATE_V_SCROLL)
-                        != 0 =>
-                {
-                    signals.queue.borrow_mut().push(Notice::ViewChanged);
-                }
                 SCN_MARGINCLICK if notification.margin == 2 => {
                     let line = unsafe {
                         SendMessageW(signals.child, SCI_LINEFROMPOSITION, position as usize, 0)
@@ -246,7 +277,7 @@ unsafe extern "system" fn parent_message(
                     let width = unsafe { SendMessageW(signals.child, SCI_GETSCROLLWIDTH, 0, 0) };
                     let extent = (visible_lines(signals.child), width);
                     if signals.extent.replace(extent) != extent {
-                        signals.wake.wake();
+                        signals.request_update();
                     }
                 }
                 _ => {}
@@ -260,7 +291,7 @@ unsafe extern "system" fn parent_message(
                     | SCN_SAVEPOINTLEFT
                     | SCN_SAVEPOINTREACHED
             ) {
-                signals.wake.wake();
+                signals.request_update();
             }
         }
     }
@@ -340,6 +371,7 @@ impl Editor {
             signals: Box::into_raw(Box::new(Signals {
                 child,
                 wake,
+                wake_pending: Cell::new(false),
                 queue: RefCell::default(),
                 shortcuts: RefCell::new(shortcuts),
                 extent: Cell::default(),
@@ -631,6 +663,7 @@ impl Editor {
     }
 
     pub fn notices(&self) -> Vec<Notice> {
+        self.signals().wake_pending.set(false);
         self.signals().queue.take()
     }
     pub fn shortcuts(&mut self, shortcuts: Vec<Chord>) {
@@ -691,17 +724,16 @@ impl Editor {
     /// 建立不可变快照文档后再切换指针；打开失败时保留当前标签正文。
     pub fn install_disk(
         &self,
-        path: &str,
-        skip: u64,
+        snapshot: &kestrel_core::disk_snapshot::DiskSnapshot,
+        index: DiskIndex,
         readonly: bool,
         ending: Ending,
     ) -> Result<()> {
+        let path = snapshot.snapshot_path();
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-        let document = self.call(
-            SCI_CREATEDISKDOCUMENT,
-            skip as usize,
-            wide.as_ptr() as isize,
-        );
+        let document = unsafe {
+            KestrelCreateDiskDocument(wide.as_ptr(), snapshot.snapshot_skip() as isize, index.0)
+        } as isize;
         ensure!(document != 0, "无法建立大文件磁盘文档：{path}");
         self.call(SCI_SETMODEVENTMASK, 0, 0);
         self.call(SCI_SETREADONLY, 0, 0);
@@ -1109,8 +1141,11 @@ impl Editor {
     }
 
     pub fn mark_git(&self, hunks: &[Value]) {
-        for marker in 20..=22 {
-            self.call(SCI_MARKERDELETEALL, marker, 0);
+        // 未分配标记时 MarkerNext 直接返回；DeleteAll 则每种标记都会遍历全文行数。
+        if self.call(SCI_MARKERNEXT, 0, (1 << 20) | (1 << 21) | (1 << 22)) >= 0 {
+            for marker in 20..=22 {
+                self.call(SCI_MARKERDELETEALL, marker, 0);
+            }
         }
         for hunk in hunks {
             let marker = match hunk["kind"].as_str() {

@@ -398,7 +398,9 @@ public:
 	std::unique_ptr<IDecorationList> decorations;
 
 	explicit Document(Scintilla::DocumentOption options);
-	void OpenDisk(const wchar_t *path, Sci::Position skip) { cb.OpenDisk(path, skip); }
+	void OpenDisk(const wchar_t *path, Sci::Position skip, DiskText::Index *prepared) {
+		cb.OpenDisk(path, skip, prepared);
+	}
 	bool IsDisk() const noexcept { return cb.IsDisk(); }
 	// Deleted so Document objects can not be copied.
 	Document(const Document &) = delete;
