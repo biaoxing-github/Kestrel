@@ -29,20 +29,6 @@
         "geometry": {
           "2112x1320@144": 40
         }
-      },
-      "Winc": {
-        "n": 40,
-        "readyMs": {
-          "p50": 100.636,
-          "p95": 292.506
-        },
-        "visibleMs": {
-          "p50": 100.636,
-          "p95": 292.506
-        },
-        "geometry": {
-          "2112x1320@144": 40
-        }
       }
     },
     "workspace": {
@@ -69,20 +55,6 @@
         "visibleMs": {
           "p50": 82.078,
           "p95": 107.938
-        },
-        "geometry": {
-          "2112x1320@144": 40
-        }
-      },
-      "Winc": {
-        "n": 40,
-        "readyMs": {
-          "p50": 103.358,
-          "p95": 201.666
-        },
-        "visibleMs": {
-          "p50": 103.358,
-          "p95": 201.666
         },
         "geometry": {
           "2112x1320@144": 40
@@ -196,55 +168,6 @@
           "conhost.exe",
           "git.exe"
         ]
-      },
-      "Winc": {
-        "rounds": 5,
-        "medianMiB": {
-          "rootSteadyWorkingSetMiB": 46.562,
-          "rootSteadyPrivateMiB": 12.223,
-          "rootPeakWorkingSetMiB": 57.199,
-          "rootPeakPrivateMiB": 22.891,
-          "treeSteadyWorkingSetMiB": 46.562,
-          "treeSteadyPrivateMiB": 12.223,
-          "treePeakWorkingSetMiB": 57.199,
-          "treePeakPrivateMiB": 22.875
-        },
-        "rangeMiB": {
-          "rootSteadyWorkingSetMiB": [
-            46.453,
-            46.695
-          ],
-          "rootSteadyPrivateMiB": [
-            12.082,
-            12.402
-          ],
-          "rootPeakWorkingSetMiB": [
-            57.078,
-            57.328
-          ],
-          "rootPeakPrivateMiB": [
-            22.75,
-            23.07
-          ],
-          "treeSteadyWorkingSetMiB": [
-            46.453,
-            46.695
-          ],
-          "treeSteadyPrivateMiB": [
-            12.082,
-            12.402
-          ],
-          "treePeakWorkingSetMiB": [
-            57.078,
-            57.328
-          ],
-          "treePeakPrivateMiB": [
-            22.734,
-            23.055
-          ]
-        },
-        "medianSampleIntervalMs": 80.032,
-        "childrenObserved": []
       }
     },
     "file32": {
@@ -352,55 +275,6 @@
           "conhost.exe",
           "git.exe"
         ]
-      },
-      "Winc": {
-        "rounds": 5,
-        "medianMiB": {
-          "rootSteadyWorkingSetMiB": 58.348,
-          "rootSteadyPrivateMiB": 23.227,
-          "rootPeakWorkingSetMiB": 58.348,
-          "rootPeakPrivateMiB": 23.227,
-          "treeSteadyWorkingSetMiB": 58.348,
-          "treeSteadyPrivateMiB": 23.227,
-          "treePeakWorkingSetMiB": 58.348,
-          "treePeakPrivateMiB": 23.227
-        },
-        "rangeMiB": {
-          "rootSteadyWorkingSetMiB": [
-            58.215,
-            58.398
-          ],
-          "rootSteadyPrivateMiB": [
-            23.086,
-            23.379
-          ],
-          "rootPeakWorkingSetMiB": [
-            58.215,
-            58.398
-          ],
-          "rootPeakPrivateMiB": [
-            23.086,
-            23.379
-          ],
-          "treeSteadyWorkingSetMiB": [
-            58.215,
-            58.398
-          ],
-          "treeSteadyPrivateMiB": [
-            23.086,
-            23.379
-          ],
-          "treePeakWorkingSetMiB": [
-            58.215,
-            58.398
-          ],
-          "treePeakPrivateMiB": [
-            23.086,
-            23.379
-          ]
-        },
-        "medianSampleIntervalMs": 79.995,
-        "childrenObserved": []
       }
     }
   }

@@ -11,8 +11,7 @@
   },
   "versions": {
     "Qt": "Qt 6.8.3 Release candidate, kestrel-startup-probe linked with product objects",
-    "Rust": "Kestrel 0.1.3 Release candidate",
-    "Winc": "0.2.719 portable"
+    "Rust": "Kestrel 0.1.3 Release candidate"
   },
   "startup": {
     "startup": {
@@ -48,23 +47,6 @@
           "p50": 101.623,
           "p95": 123.982,
           "max": 126.317
-        }
-      },
-      "Winc": {
-        "n": 40,
-        "initialGeometry": {
-          "2112x1320@144": 40
-        },
-        "measuredGeometry": {
-          "2112x1320@144": 40
-        },
-        "editorChecks": {
-          "workspace-title": 40
-        },
-        "titleMs": {
-          "p50": 92.801,
-          "p95": 121.831,
-          "max": 122.945
         }
       }
     },
@@ -111,28 +93,6 @@
           "p50": 222.112,
           "p95": 317.781,
           "max": 348.635
-        }
-      },
-      "Winc": {
-        "n": 40,
-        "initialGeometry": {
-          "2112x1320@144": 40
-        },
-        "measuredGeometry": {
-          "2112x1320@144": 40
-        },
-        "editorChecks": {
-          "rendered-bands": 40
-        },
-        "titleMs": {
-          "p50": 101.031,
-          "p95": 125.815,
-          "max": 164.285
-        },
-        "bodyMs": {
-          "p50": 151.696,
-          "p95": 186.998,
-          "max": 224.352
         }
       }
     }
@@ -182,28 +142,6 @@
           "treePeakWorkingSet": 82.805,
           "treePeakPrivate": 90.762
         }
-      },
-      "Winc": {
-        "n": 5,
-        "initialGeometry": {
-          "2112x1320@144": 5
-        },
-        "measuredGeometry": {
-          "2112x1320@144": 5
-        },
-        "editorChecks": {
-          "workspace-title": 5
-        },
-        "medianMiB": {
-          "rootSteadyWorkingSet": 46.488,
-          "rootSteadyPrivate": 12.289,
-          "rootPeakWorkingSet": 57.121,
-          "rootPeakPrivate": 22.941,
-          "treeSteadyWorkingSet": 46.488,
-          "treeSteadyPrivate": 12.289,
-          "treePeakWorkingSet": 57.121,
-          "treePeakPrivate": 22.941
-        }
       }
     },
     "file32": {
@@ -249,28 +187,6 @@
           "treeSteadyPrivate": 11.496,
           "treePeakWorkingSet": 83.305,
           "treePeakPrivate": 90.688
-        }
-      },
-      "Winc": {
-        "n": 5,
-        "initialGeometry": {
-          "2112x1320@144": 5
-        },
-        "measuredGeometry": {
-          "2112x1320@144": 5
-        },
-        "editorChecks": {
-          "rendered-bands": 5
-        },
-        "medianMiB": {
-          "rootSteadyWorkingSet": 58.344,
-          "rootSteadyPrivate": 23.301,
-          "rootPeakWorkingSet": 58.344,
-          "rootPeakPrivate": 23.32,
-          "treeSteadyWorkingSet": 58.344,
-          "treeSteadyPrivate": 23.301,
-          "treePeakWorkingSet": 58.344,
-          "treePeakPrivate": 23.301
         }
       }
     }
