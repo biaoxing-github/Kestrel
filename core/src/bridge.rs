@@ -535,6 +535,7 @@ impl Core {
                 event => Some(event),
             })
             .map(|event| match event {
+                Event::GitBranches(..) => unreachable!("只有 Rust 工作台会发起分支列表请求"),
                 Event::TasksClosed(id) => ffi::Event {
                     kind: ffi::EventKind::TasksClosed,
                     id,

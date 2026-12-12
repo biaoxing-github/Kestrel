@@ -12,12 +12,16 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
+mod branches;
 mod buffer_diff;
 pub use buffer_diff::Input;
 
 enum Request {
     Open(u64, PathBuf),
     Refresh(u64, u64, bool),
+    Branches(u64, u64),
+    Fetch(u64, u64),
+    Switch(u64, u64, String, Option<String>),
     BufferDiff(Input),
     Stage(u64, u64, String, bool),
     Commit(u64, u64, String),
@@ -86,6 +90,23 @@ impl Git {
     }
     pub fn refresh(&self, repo: u64, generation: u64, echo_check: bool) {
         self.send(Request::Refresh(repo, generation, echo_check));
+    }
+    /// 列出本地已有引用，联网抓取必须由用户另行触发。
+    pub fn list_branches(&self, repo: u64, generation: u64) {
+        self.send(Request::Branches(repo, generation));
+    }
+    /// 与其他写操作串行，避免在引用更新到一半时读取列表。
+    pub fn fetch_branches(&self, repo: u64, operation: u64) {
+        self.send(Request::Fetch(repo, operation));
+    }
+    /// 仅创建跟踪分支时提供完整的远程引用；不覆盖已有本地分支。
+    pub fn switch_branch(&self, repo: u64, operation: u64, name: &str, track: Option<&str>) {
+        self.send(Request::Switch(
+            repo,
+            operation,
+            name.into(),
+            track.map(str::to_owned),
+        ));
     }
     pub fn buffer_diff(&self, input: Input) {
         self.send(Request::BufferDiff(input));
@@ -218,6 +239,11 @@ fn git(
     if read {
         command.env("GIT_OPTIONAL_LOCKS", "0");
     }
+    if args[0] == "for-each-ref" {
+        command.env("GIT_NO_LAZY_FETCH", "1");
+    } else if args[0] == "fetch" {
+        command.env("GIT_TERMINAL_PROMPT", "0");
+    }
     command.stdin(if input.is_some() {
         Stdio::piped()
     } else {
@@ -233,6 +259,10 @@ fn git(
     }
     let output = child.wait_with_output()?;
     if !output.status.success() {
+        // 分支操作保留 Git 诊断中的缩进、文件列表及末尾换行。
+        if matches!(args[0], "switch" | "fetch") && !output.stderr.is_empty() {
+            bail!("{}", String::from_utf8_lossy(&output.stderr));
+        }
         bail!("{}", failure_message(&output.stderr, &output.stdout));
     }
     Ok(output.stdout)
@@ -564,7 +594,12 @@ fn next_request(
     receiver: &mpsc::Receiver<Request>,
     pending: &mut VecDeque<Request>,
 ) -> Option<Request> {
-    let is_read = |r: &Request| matches!(r, Request::Refresh(..) | Request::BufferDiff(..));
+    let is_read = |r: &Request| {
+        matches!(
+            r,
+            Request::Refresh(..) | Request::Branches(..) | Request::BufferDiff(..)
+        )
+    };
     if pending.is_empty() {
         pending.push_back(receiver.recv().ok()?);
     }
@@ -573,6 +608,7 @@ fn next_request(
             let barrier = !is_read(&next);
             let same = |old: &Request| match (old, &next) {
                 (Request::Refresh(a, _, _), Request::Refresh(b, _, _)) => a == b,
+                (Request::Branches(a, _), Request::Branches(b, _)) => a == b,
                 (Request::BufferDiff(a), Request::BufferDiff(b)) => {
                     a.repo == b.repo && a.doc == b.doc && a.path == b.path
                 }
@@ -673,6 +709,28 @@ fn worker(
             Request::Refresh(repo, generation, echo_check) => {
                 if let Some(info) = repos.get_mut(&repo) {
                     emit_status(repo, generation, info, echo_check, &hub)
+                }
+            }
+            Request::Branches(repo, generation) => {
+                if let Some(info) = repos.get(&repo) {
+                    hub.push(Event::GitBranches(generation, info.branches(repo)));
+                }
+            }
+            Request::Fetch(repo, op) => {
+                if let Some(info) = repos.get(&repo) {
+                    emit_op(repo, op, info, "fetch", info.fetch_branches(), &hub);
+                }
+            }
+            Request::Switch(repo, op, name, track) => {
+                if let Some(info) = repos.get(&repo) {
+                    emit_op(
+                        repo,
+                        op,
+                        info,
+                        "switch",
+                        info.switch_branch(&name, track.as_deref()),
+                        &hub,
+                    );
                 }
             }
             Request::BufferDiff(input) => {
@@ -826,6 +884,8 @@ mod tests {
     #[test]
     fn read_merging_preserves_write_barriers() {
         for barrier in [
+            Request::Fetch(1, 4),
+            Request::Switch(1, 4, "dev".into(), None),
             Request::Stage(1, 4, "[]".into(), true),
             Request::Commit(1, 4, "提交".into()),
             Request::Open(4, PathBuf::new()),
@@ -835,8 +895,10 @@ mod tests {
             let (sender, receiver) = mpsc::channel();
             sender.send(Request::Refresh(1, 2, false)).unwrap();
             sender.send(diff_request(2)).unwrap();
+            sender.send(Request::Branches(1, 2)).unwrap();
             sender.send(Request::Refresh(1, 3, true)).unwrap();
             sender.send(diff_request(3)).unwrap();
+            sender.send(Request::Branches(1, 3)).unwrap();
             sender.send(barrier).unwrap();
             sender.send(Request::Refresh(1, 5, true)).unwrap();
             let mut pending = VecDeque::new();
@@ -851,6 +913,10 @@ mod tests {
                     generation: 3,
                     ..
                 }))
+            ));
+            assert!(matches!(
+                next_request(&receiver, &mut pending),
+                Some(Request::Branches(1, 3))
             ));
             assert_eq!(
                 std::mem::discriminant(&next_request(&receiver, &mut pending).unwrap()),

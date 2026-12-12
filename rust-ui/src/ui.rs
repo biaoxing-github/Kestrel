@@ -1500,6 +1500,19 @@ impl Workbench {
         }
     }
 
+    /// 两个分支入口显示相同的忙碌原因和用户配置的按键。
+    fn branch_tip(&self) -> String {
+        if self.git_op.is_some() {
+            return self.branch_operation.unwrap_or("Git 操作尚未结束").into();
+        }
+        let key = commands::entry(Cmd::GitBranches).binding(&self.prefs.values);
+        if key.is_empty() {
+            "切换分支…".into()
+        } else {
+            format!("切换分支…  {key}")
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut Ui<'_>, pal: &Palette) {
         let mut action = None;
         let mut lsp = false;
@@ -1524,9 +1537,11 @@ impl Workbench {
                     .ghost()
                     .small()
                     .icon(&icons::bitmap("git-branch", fg, 11))
+                    .disabled(self.git_op.is_some())
+                    .tooltip(self.branch_tip())
                     .response();
                 if git.clicked() {
-                    action = Some(Cmd::Git);
+                    action = Some(Cmd::GitBranches);
                 }
                 if let Some(added) = self.git_status["added"].as_i64() {
                     ui.text(format!("+{added}"))
@@ -1652,6 +1667,15 @@ impl Workbench {
 
     fn shortcuts(&mut self, ui: &mut Ui<'_>) {
         if self.overlay != Overlay::None {
+            // 输入框聚焦时只放行显式抓取，不能把搜索按键转发到编辑器。
+            if self.overlay == Overlay::Branches
+                && self
+                    .bindings
+                    .iter()
+                    .any(|&(cmd, key, _)| cmd == Cmd::GitFetch && ui.shortcut_pressed(key))
+            {
+                self.execute(ui, Cmd::GitFetch);
+            }
             return;
         }
         let terminal = self.drawer == Some(Drawer::Term) && self.terminals.is_focused();
@@ -1824,6 +1848,12 @@ impl Workbench {
                     .filter("VS Code 主题", &["json", "jsonc"]),
             ),
             Cmd::GitRefresh => self.refresh_git(),
+            Cmd::GitBranches => {
+                self.list_branches();
+            }
+            Cmd::GitFetch => {
+                self.fetch_branches();
+            }
             Cmd::GitStage | Cmd::GitUnstage => {
                 if let Some((path, staged)) = self.git_selection.clone()
                     && staged == (cmd == Cmd::GitUnstage)

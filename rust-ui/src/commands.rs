@@ -35,6 +35,8 @@ pub(crate) enum Cmd {
     ThemeMode,
     ThemeImport,
     GitRefresh,
+    GitBranches,
+    GitFetch,
     GitStage,
     GitUnstage,
     GitCommit,
@@ -155,6 +157,14 @@ commands![
     (ThemeMode, "theme.toggleMode", "切换亮色 / 深色", "主题", ""),
     (ThemeImport, "theme.import", "导入主题…", "主题", ""),
     (GitRefresh, "git.refresh", "刷新 Git 状态", "Git", ""),
+    (
+        GitBranches,
+        "git.switchBranch",
+        "切换分支…",
+        "Git",
+        "Ctrl+Alt+G"
+    ),
+    (GitFetch, "git.fetch", "抓取远程分支", "Git", "Ctrl+Alt+F"),
     (GitStage, "git.stage", "暂存选中文件", "Git", ""),
     (GitUnstage, "git.unstage", "取消暂存选中文件", "Git", ""),
     (GitCommit, "git.commit", "提交已暂存更改", "Git", ""),

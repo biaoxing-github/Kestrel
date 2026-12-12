@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub enum Event {
     FileChanges(u64, serde_json::Value),
     GitStatus(u64, serde_json::Value),
+    /// 分支选择器独立于状态刷新，按仓库和列表代号交付。
+    GitBranches(u64, serde_json::Value),
     GitDiff(u64, serde_json::Value),
     GitOpDone(u64, serde_json::Value),
     LspStatus(u64, serde_json::Value),

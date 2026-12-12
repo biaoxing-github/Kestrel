@@ -32,6 +32,10 @@ use std::{
 };
 use windows_sys::Win32::Foundation::HWND;
 
+mod branches;
+pub(crate) use branches::BranchLine;
+use branches::BranchPicker;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     Files,
@@ -48,6 +52,7 @@ pub(crate) enum Overlay {
     #[default]
     None,
     Commands,
+    Branches,
     Settings,
     Theme,
     Recent,
@@ -255,6 +260,12 @@ pub(crate) struct Workbench {
     pub git_message: String,
     pub git_selection: Option<(String, bool)>,
     pub git_op: Option<u64>,
+    /// 只在选择器可见时持有引用和搜索结果。
+    pub branches: BranchPicker,
+    /// 合并写入期间的元数据回声，直至写后的最终状态返回。
+    git_after_write: bool,
+    /// 用户关闭选择器后仍需完成的分支操作。
+    pub branch_operation: Option<&'static str>,
     pub tasks: Vec<Value>,
     pub task_errors: Vec<Value>,
     pub tasks_loading: bool,
@@ -394,6 +405,9 @@ impl Workbench {
             git_message: String::new(),
             git_selection: None,
             git_op: None,
+            branches: BranchPicker::default(),
+            git_after_write: false,
+            branch_operation: None,
             tasks: Vec::new(),
             task_errors: Vec::new(),
             tasks_loading: false,
@@ -632,6 +646,9 @@ impl Workbench {
         self.git_status = Value::Null;
         self.git_badges.clear();
         self.git_op = None;
+        self.branches = BranchPicker::default();
+        self.git_after_write = false;
+        self.branch_operation = None;
         self.git_selection = None;
         self.git_message.clear();
         self.tasks.clear();
@@ -1001,6 +1018,9 @@ impl Workbench {
     }
 
     pub fn close_overlay(&mut self) {
+        if self.overlay == Overlay::Branches {
+            self.branches = BranchPicker::default();
+        }
         self.overlay = Overlay::None;
         self.palette_activate = false;
         self.focus_editor = true;
@@ -1017,6 +1037,9 @@ impl Workbench {
     }
 
     pub fn show_overlay(&mut self, kind: Overlay) {
+        if self.overlay == Overlay::Branches {
+            self.branches = BranchPicker::default();
+        }
         self.overlay = kind;
         self.overlay_focus = true;
         self.palette_query.clear();
@@ -1618,7 +1641,7 @@ impl Workbench {
             self.service()
                 .tasks
                 .invalidate(self.epoch, &batch.to_string());
-            self.refresh_git();
+            self.git_files_changed(changed, batch["rescan"] == true);
         }
         if tree_changed {
             let result = self.rebuild_tree();
@@ -1844,6 +1867,16 @@ impl Workbench {
         }
         let now = Instant::now();
         let mut delay = self.save_state_at.filter(|t| *t > now).map(|t| t - now);
+        if let Some(at) = self.branches.refresh_at {
+            if at <= now {
+                self.branches.refresh_at = None;
+                if self.git_op.is_none() && !self.git_after_write {
+                    self.list_branches();
+                }
+            } else {
+                delay = Some(delay.map_or(at - now, |d| d.min(at - now)));
+            }
+        }
         if let Some(at) = self.find.count_at {
             if at <= now {
                 self.find.count_at = None;
@@ -2368,11 +2401,16 @@ impl Workbench {
     }
 
     pub fn refresh_git(&mut self) {
+        self.request_status(false);
+    }
+
+    /// 显式刷新、工作区变化及写后读取不能复用旧的引用指纹。
+    fn request_status(&mut self, echo: bool) {
         if self.git_status["state"] != "ready" {
             return;
         }
         self.git_gen = self.id();
-        self.service().git.refresh(self.epoch, self.git_gen, true);
+        self.service().git.refresh(self.epoch, self.git_gen, echo);
     }
 
     pub fn refresh_diff(&mut self) {
@@ -3003,9 +3041,14 @@ impl Workbench {
     fn event(&mut self, event: Event) {
         match event {
             Event::FileChanges(id, value) if id == self.watch_gen => self.file_changes(value),
-            Event::GitStatus(id, value)
-                if (id == self.git_gen || id == self.epoch) && value["repoGen"] == self.epoch =>
+            Event::GitBranches(id, value)
+                if self.overlay == Overlay::Branches
+                    && self.branches.generation == id
+                    && value["repoGen"] == self.epoch =>
             {
+                self.receive_branches(value);
+            }
+            Event::GitStatus(id, value) if id == self.git_gen && value["repoGen"] == self.epoch => {
                 if self.git_status["headOid"] != value["headOid"]
                     && let Some(view) = self.active().and_then(|t| t.editor.as_ref())
                 {
@@ -3014,12 +3057,29 @@ impl Workbench {
                 self.git_status = value;
                 self.update_badges();
                 self.watches();
-                self.refresh_diff();
+                if self.git_status["countsPending"] != true {
+                    if self.git_after_write {
+                        self.git_after_write = false;
+                        if self.overlay == Overlay::Branches && self.git_op.is_none() {
+                            self.list_branches();
+                        }
+                    }
+                    self.refresh_diff();
+                }
             }
-            Event::GitDiff(id, value) if id == self.diff_gen && value["repoGen"] == self.epoch => {
+            Event::GitDiff(id, value)
+                if id == self.diff_gen
+                    && value["repoGen"] == self.epoch
+                    && value["contextGen"] == self.git_gen
+                    && value["headOid"] == self.git_status["headOid"] =>
+            {
                 if let Some(tab) = self
                     .active()
                     .filter(|t| value["doc"] == t.id && value["version"] == t.version)
+                    && tab
+                        .path
+                        .strip_prefix(strv(&self.git_status["root"]))
+                        .is_ok_and(|p| value["path"] == path_text(p))
                     && let Some(view) = &tab.editor
                 {
                     view.mark_git(rows(&value["hunks"]));
@@ -3028,16 +3088,7 @@ impl Workbench {
             Event::GitOpDone(id, value)
                 if self.git_op == Some(id) && value["repoGen"] == self.epoch =>
             {
-                self.git_op = None;
-                if value["ok"] == true {
-                    if value["op"] == "commit" {
-                        self.git_message.clear();
-                    }
-                    self.message("Git 操作完成");
-                } else {
-                    self.message(strv(&value["message"]));
-                }
-                self.refresh_git();
+                self.finish_git_operation(&value);
             }
             Event::SearchHits { generation, files } if generation == self.search_gen => {
                 for file in files {

@@ -1023,6 +1023,37 @@ try {
         Close-App
     }
 
+    Run-Case 'git-branches' {
+        # 真实项目只读浏览，所有切换和抓取写入留给临时仓库的门面测试。
+        Open-App
+        $branch = git -C $project branch --show-current
+        $remote = git -C $project for-each-ref '--format=%(if)%(symref)%(then)%(else)%(refname:lstrip=2)%(end)' refs/remotes | Where-Object { $_ } | Select-Object -First 1
+        if ($branch) {
+            Invoke-Ui $branch
+            [void](Wait-Ui "当前 · $branch" Button)
+            [void](Wait-Ui '当前分支' Text)
+            Invoke-Ui '关闭'
+        }
+        Invoke-CommandFromPalette '切换分支…'
+        [void](Wait-Ui '抓取远程分支' Button)
+        if ($branch) { [void](Wait-Ui "当前 · $branch" Button) }
+        if ($remote) { [void](Wait-Ui "远程 · $remote" Button) }
+        Screen 'git-branches'
+        Set-UiText '搜索分支名称' '无法匹配:分支'
+        [void](Wait-Ui '没有匹配的分支' Text)
+        if ($remote) {
+            Set-UiText '搜索分支名称' $remote.ToUpperInvariant()
+            [void](Wait-Ui "远程 · $remote" Button)
+        }
+        Invoke-Ui '关闭'
+        Invoke-Ui 'Git'
+        Invoke-Ui '切换分支…'
+        [void](Wait-Ui '搜索分支名称' Edit)
+        Invoke-Ui '关闭'
+        [void](Wait-Ui '提交' Button)
+        Close-App
+    }
+
     Run-Case 'search-git-lsp-missing' {
         Open-App $source
         [void](Editor)

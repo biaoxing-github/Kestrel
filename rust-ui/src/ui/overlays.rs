@@ -8,7 +8,7 @@ use crate::{
     document::{label, path_text},
     icons,
     preferences::Palette,
-    workbench::{Overlay, Prompt, Switch, Workbench, rows, strv, toast_languages},
+    workbench::{BranchLine, Overlay, Prompt, Switch, Workbench, rows, strv, toast_languages},
 };
 use cpui::{Color, FileDialog, Font, IconName as Icon, Key, Rect, Response, Sizing, Style, Ui};
 use kestrel_core::fuzzy::result::{Kind, Row};
@@ -120,6 +120,18 @@ impl Workbench {
                 ((width - w) * 0.5).max(8.0),
                 ((height - h) * 0.5).clamp(44.0, (height - h - 16.0).max(44.0)),
             );
+        } else if mode == Overlay::Branches {
+            // 搜索缩短列表时下沿仍贴住状态栏，避免浮层跳到窗口中央。
+            ui.key("branch-picker", |ui| {
+                ui.container(
+                    panel_surface(pal, (width - 16.0).min(460.0), 8.0)
+                        .bottom(28)
+                        .gap(0)
+                        .p(1)
+                        .border(1, pal.c("border-strong")),
+                )
+                .children(|ui| self.branch_panel(ui, pal));
+            });
         } else {
             let (w, top, left) = match mode {
                 Overlay::Theme => {
@@ -358,6 +370,229 @@ impl Workbench {
             ui.focus(&response);
         }
         response
+    }
+
+    /// 每次仅绘制可见行。点击和回车都提交当前快照的完整引用。
+    fn branch_panel(&mut self, ui: &mut Ui<'_>, pal: &Palette) {
+        let busy = self.git_op.is_some();
+        ui.container(
+            Style::row()
+                .w_fill()
+                .h(36)
+                .items_center()
+                .gap(7)
+                .pl(12)
+                .pr(4),
+        )
+        .children(|ui| {
+            icons::draw(ui, "git-branch", pal.c("icon-secondary"), 15);
+            ui.text("Git 分支").font_semibold().text_size(14);
+            if self.git_status["detached"] == true {
+                ui.text("HEAD 已分离").text_size(12).muted();
+            } else if self.git_status["unborn"] == true {
+                ui.text("尚无提交").text_size(12).muted();
+            }
+            ui.spacer();
+            let key = commands::entry(Cmd::GitFetch).binding(&self.prefs.values);
+            if ui
+                .button("Fetch")
+                .icon(Icon::Refresh)
+                .aria_label("抓取远程分支")
+                .tooltip(format!("抓取远程分支  {key}"))
+                .small()
+                .ghost()
+                .disabled(busy)
+                .clicked()
+            {
+                self.fetch_branches();
+            }
+            if icon_button(ui, Icon::Close, "关闭").clicked() {
+                self.close_overlay();
+            }
+        });
+        if self.overlay != Overlay::Branches {
+            return;
+        }
+        let delta = isize::from(ui.take_key(Key::Down)) - isize::from(ui.take_key(Key::Up));
+        rule(ui, pal.c("border-subtle"), false);
+        let field = ui
+            .container(Style::row().w_fill().h(36).px(12).gap(8).items_center())
+            .children(|ui| {
+                icons::draw(ui, "search", pal.c("icon-secondary"), 14);
+                let field = ui
+                    .text_input(&mut self.palette_query)
+                    .w_fill()
+                    .unframed()
+                    .placeholder("搜索分支名称")
+                    .aria_label("搜索分支名称")
+                    .response();
+                key_chip(ui, pal, "Esc");
+                field
+            });
+        if std::mem::take(&mut self.overlay_focus) {
+            ui.focus(&field);
+        }
+        rule(ui, pal.c("border-subtle"), false);
+        if field.changed() {
+            self.filter_branches();
+        }
+        let total = self.branches.visible.len();
+        if delta != 0 && total > 0 {
+            self.picker_index = self
+                .picker_index
+                .saturating_add_signed(delta)
+                .min(total - 1);
+            self.branches.reveal = true;
+        }
+        let mut chosen = field.submitted().then_some(self.picker_index);
+        if total == 0 {
+            let message = if self.branches.loading || self.branches.generation == 0 {
+                "正在读取分支…"
+            } else if self.branches.items.is_empty() {
+                "暂无分支"
+            } else {
+                "没有匹配的分支"
+            };
+            if self.branches.error.is_empty() && !busy {
+                ui.container(Style::row().w_fill().h(44).px(12).items_center())
+                    .children(|ui| {
+                        ui.text(message).muted().text_size(13);
+                    });
+            }
+        } else {
+            let lines = self.branches.lines.len();
+            let height = (lines as f32 * 32.0)
+                .min(352.0)
+                .min((ui.window_size().1 - 205.0).max(32.0));
+            let list = ui
+                .list(lines)
+                .style(Style::column().w_fill().h(height))
+                .row_height(32.0)
+                .show(|ui, line| {
+                    let i = match &self.branches.lines[line] {
+                        BranchLine::Heading(title) => {
+                            ui.container(Style::row().w_fill().h(32).px(12).items_center())
+                                .children(|ui| {
+                                    ui.text(title)
+                                        .font_semibold()
+                                        .text_size(12)
+                                        .text_color(pal.c("fg-secondary"))
+                                        .w_fill()
+                                        .truncate();
+                                });
+                            return;
+                        }
+                        BranchLine::Branch(i) => *i,
+                    };
+                    let row = self.branches.row(i).expect("可见分支");
+                    let group = if row["current"] == true {
+                        "当前"
+                    } else if row["remote"] == true {
+                        "远程"
+                    } else {
+                        "本地"
+                    };
+                    let name = strv(&row["name"]);
+                    let oid = strv(&row["shortOid"]);
+                    let subject = strv(&row["subject"]);
+                    ui.key(strv(&row["fullName"]), |ui| {
+                        ui.container(Style::stack().w_fill().h(32)).children(|ui| {
+                            let hit = action_hit(
+                                ui,
+                                &format!("{group} · {name}"),
+                                &format!("{name} · {oid} {subject}"),
+                            );
+                            if hit.clicked() || ui.key_pressed_on(&hit, Key::Enter) {
+                                chosen = Some(i);
+                            }
+                            let selected = self.picker_index == i;
+                            ui.container(
+                                Style::row()
+                                    .absolute()
+                                    .inset(1)
+                                    .px(8)
+                                    .gap(8)
+                                    .rounded(5)
+                                    .items_center()
+                                    .when(selected || hit.hovered(), |s| {
+                                        s.bg(pal.c(if selected {
+                                            "bg-active-file"
+                                        } else {
+                                            "ghost-hover"
+                                        }))
+                                    }),
+                            )
+                            .children(|ui| {
+                                let current = row["current"] == true;
+                                if current {
+                                    icons::draw(ui, "check", pal.c("status-added"), 14);
+                                } else {
+                                    icons::draw(ui, "git-branch", pal.c("icon-secondary"), 14);
+                                }
+                                ui.text(name).text_size(13).w_fill().truncate();
+                                if current {
+                                    ui.text("当前分支")
+                                        .text_size(11)
+                                        .text_color(pal.c("status-added"));
+                                }
+                                ui.text(subject).text_size(12).w_fill().truncate().muted();
+                                ui.text(oid).mono().text_size(11).muted();
+                            });
+                        });
+                    });
+                });
+            if std::mem::take(&mut self.branches.reveal) {
+                ui.scroll_to_row(
+                    &list,
+                    if self.picker_index == 0 {
+                        0
+                    } else {
+                        self.branches.visible[self.picker_index].1
+                    },
+                );
+            }
+        }
+        if !busy
+            && let Some(i) = chosen
+            && let Some(row) = self.branches.row(i)
+            && row["current"] != true
+        {
+            let name = strv(&row["fullName"]).to_owned();
+            self.picker_index = i;
+            self.switch_branch(self.branches.generation, &name);
+        }
+        if !self.branches.error.is_empty() {
+            rule(ui, pal.c("border-subtle"), false);
+            ui.scroll()
+                .style(Style::column().w_fill().h(76).px(12).py(6))
+                .children(|ui| {
+                    ui.text(&self.branches.error)
+                        .w_fill()
+                        .text_size(12)
+                        .text_color(pal.c("status-error"))
+                        .selectable();
+                });
+        } else {
+            let hint = if let Some(progress) = self.branch_operation {
+                progress.to_owned()
+            } else if let Some(row) = self.branches.row(self.picker_index) {
+                match self.branches.target(row) {
+                    Ok((name, Some(_))) => {
+                        format!("创建并切换到 {name}，跟踪 {}", strv(&row["name"]))
+                    }
+                    Ok((name, None)) => format!("切换到 {name}"),
+                    Err(_) if row["current"] == true => "↑ ↓ 选择分支    Enter 切换".into(),
+                    Err(e) => e.to_string(),
+                }
+            } else {
+                return;
+            };
+            rule(ui, pal.c("border-subtle"), false);
+            ui.container(Style::row().w_fill().h(30).px(12).items_center())
+                .children(|ui| {
+                    ui.text(hint).text_size(12).muted().w_fill().truncate();
+                });
+        }
     }
 
     /// Qt 的 32px 虚拟列表：滚到哪里取哪里的页，不增加翻页控件。
@@ -1876,10 +2111,14 @@ fn theme_option(ui: &mut Ui<'_>, pal: &Palette, theme: &Palette, desc: &str, act
 }
 
 fn panel_style(pal: &Palette, w: f32, left: f32, top: f32) -> Style {
+    panel_surface(pal, w, left).top(top)
+}
+
+/// 浮层共享外观，锚点由各自入口决定。
+fn panel_surface(pal: &Palette, w: f32, left: f32) -> Style {
     Style::column()
         .absolute()
         .left(left)
-        .top(top)
         .w(w)
         .gap(4)
         .rounded(8)

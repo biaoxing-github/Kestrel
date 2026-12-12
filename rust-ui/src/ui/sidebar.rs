@@ -296,9 +296,18 @@ impl Workbench {
                 ui.container(Style::row().w_fill().items_center().gap(5))
                     .children(|ui| {
                         ui.icon(Icon::GitBranch).size(14);
-                        ui.text(strv(&self.git_status["branch"]))
+                        if ui
+                            .button(strv(&self.git_status["branch"]))
+                            .small()
+                            .ghost()
                             .w_fill()
-                            .truncate();
+                            .aria_label("切换分支…")
+                            .tooltip(self.branch_tip())
+                            .disabled(self.git_op.is_some())
+                            .clicked()
+                        {
+                            self.list_branches();
+                        }
                         if icon_button(ui, Icon::Refresh, "刷新 Git 状态").clicked() {
                             self.refresh_git();
                         }
