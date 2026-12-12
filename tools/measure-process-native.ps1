@@ -23,6 +23,12 @@ public sealed class ProcessMemoryProbe : IDisposable {
     [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot,ref Entry entry);
     [DllImport("kernel32", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32", SetLastError=true)] static extern IntPtr CreateJobObjectW(IntPtr attributes,IntPtr name);
+    [DllImport("kernel32", SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+    [DllImport("kernel32", SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int info,[Out] byte[] buffer,int length,out int used);
+    [DllImport("kernel32", SetLastError=true)] static extern IntPtr CreateWaitableTimerExW(IntPtr attributes,IntPtr name,uint flags,uint access);
+    [DllImport("kernel32", SetLastError=true)] static extern bool SetWaitableTimer(IntPtr timer,ref long due,int period,IntPtr callback,IntPtr state,bool resume);
+    [DllImport("kernel32", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
     [DllImport("psapi", SetLastError=true)] static extern bool GetProcessMemoryInfo(IntPtr process,ref Counters counters,int size);
     [DllImport("psapi", SetLastError=true)] static extern bool QueryWorkingSet(IntPtr process,IntPtr buffer,int size);
     public sealed class Row {
@@ -40,15 +46,59 @@ public sealed class ProcessMemoryProbe : IDisposable {
     readonly List<Row> rows=new List<Row>();
     readonly ManualResetEvent stop=new ManualResetEvent(false);
     readonly Thread worker;
+    // 专项采样只查询本轮进程所属的无资源限制 Job，不遍历整机进程或修改进程优先级。
+    readonly IntPtr job;
+    byte[] members;
     int tick;
     Exception failure;
     bool disposed;
-    public ProcessMemoryProbe(Process process) {
+    public ProcessMemoryProbe(Process process) : this(process,false) {}
+    public ProcessMemoryProbe(Process process,bool fast) {
         root=process.Id; rootStart=process.StartTime;
+        if(fast) {
+            job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
+            if(job==IntPtr.Zero) throw new Win32Exception();
+            if(!AssignProcessToJobObject(job,process.Handle)) {
+                var error=new Win32Exception(); CloseHandle(job); throw error;
+            }
+            members=new byte[8+32*IntPtr.Size];
+        }
         worker=new Thread(Run) {IsBackground=true}; worker.Start();
     }
     void Run() {
-        try { do { Sample(); } while (!stop.WaitOne(50)); } catch(Exception e) {failure=e;}
+        try {
+            if(job!=IntPtr.Zero) SampleStartup();
+            do {
+                if(job==IntPtr.Zero) Sample(); else SampleJob();
+            } while (!stop.WaitOne(50));
+        } catch(Exception e) {failure=e;}
+    }
+    // 普通 WaitOne(1) 实测约 15 ms，容易错过短命的 Git。只为本轮采样线程设置高精度计时器。
+    void SampleStartup() {
+        var timer=CreateWaitableTimerExW(IntPtr.Zero,IntPtr.Zero,2,0x100002);
+        if(timer==IntPtr.Zero) throw new Win32Exception();
+        try {
+            while(clock.ElapsedMilliseconds<1500 && !stop.WaitOne(0)) {
+                SampleJob();
+                long due=-20000; // 相对时间 2 ms，单位为 100 ns。
+                if(!SetWaitableTimer(timer,ref due,0,IntPtr.Zero,IntPtr.Zero,false) || WaitForSingleObject(timer,0xffffffff)!=0)
+                    throw new Win32Exception();
+            }
+        } finally {CloseHandle(timer);}
+    }
+    // JobObjectBasicProcessIdList 包含所有层级的存活成员。父进程字段未知时留零，不伪造直接父子关系。
+    void SampleJob() {
+        ++tick;
+        while(!QueryInformationJobObject(job,3,members,members.Length,out _)) {
+            int code=Marshal.GetLastWin32Error();
+            if(code!=234) throw new Win32Exception(code);
+            Array.Resize(ref members,members.Length*2);
+        }
+        int count=BitConverter.ToInt32(members,4);
+        for(int i=0;i<count;i++) {
+            uint pid=BitConverter.ToUInt32(members,8+i*IntPtr.Size);
+            SampleProcess(new Entry {pid=pid},rootStart,null,pid==root);
+        }
     }
     void Sample() {
         ++tick;
@@ -76,13 +126,13 @@ public sealed class ProcessMemoryProbe : IDisposable {
             try {
                 var c=new Counters {cb=(uint)Marshal.SizeOf<Counters>()};
                 if(!GetProcessMemoryInfo(handle,ref c,Marshal.SizeOf<Counters>())) return;
-                var row=new Row {ms=clock.Elapsed.TotalMilliseconds,tick=tick,pid=p.Id,parent=(int)e.parent,name=e.name,
+                var row=new Row {ms=clock.Elapsed.TotalMilliseconds,tick=tick,pid=p.Id,parent=(int)e.parent,name=e.name ?? p.ProcessName+".exe",
                     workingSetMiB=c.ws.ToUInt64()/1048576.0,privateMiB=c.privateBytes.ToUInt64()/1048576.0,
                     nativePeakWorkingSetMiB=c.peakWs.ToUInt64()/1048576.0,nativePeakPrivateMiB=c.peakCommit.ToUInt64()/1048576.0,
-                    cpuMs=p.TotalProcessorTime.TotalMilliseconds,threads=(int)e.threads,handles=p.HandleCount};
+                    cpuMs=p.TotalProcessorTime.TotalMilliseconds,threads=(int)e.threads,handles=list==null ? 0 : p.HandleCount};
                 lock(rows) rows.Add(row);
             } catch(InvalidOperationException) {return;} catch(Win32Exception) {if(p.HasExited)return;throw;} finally {CloseHandle(handle);}
-            foreach(var child in list.Where(x=>x.parent==e.pid && x.pid!=e.pid)) SampleProcess(child,started,list,false);
+            if(list!=null) foreach(var child in list.Where(x=>x.parent==e.pid && x.pid!=e.pid)) SampleProcess(child,started,list,false);
         }
     }
     static Process FindProcess(uint pid) {
@@ -108,6 +158,6 @@ public sealed class ProcessMemoryProbe : IDisposable {
             }
         } finally {CloseHandle(handle);}
     }
-    public void Dispose() {if(disposed)return;disposed=true;stop.Set();worker.Join();stop.Dispose();}
+    public void Dispose() {if(disposed)return;disposed=true;stop.Set();worker.Join();stop.Dispose();if(job!=IntPtr.Zero)CloseHandle(job);}
 }
 '@

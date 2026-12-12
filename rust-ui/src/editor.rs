@@ -279,6 +279,7 @@ unsafe extern "system" fn parent_message(
                     }
                 }
                 SCN_PAINTED => {
+                    startup_mark!("editor painted");
                     let width = unsafe { SendMessageW(signals.child, SCI_GETSCROLLWIDTH, 0, 0) };
                     let extent = (visible_lines(signals.child), width);
                     if signals.extent.replace(extent) != extent {
@@ -946,7 +947,18 @@ impl Editor {
 
     pub fn select_hit(&mut self, line: usize, col: usize, len: usize, raw_utf8: bool) {
         if let Some(range) = self.line_range(line) {
-            let text = self.slice(range.clone());
+            // UTF-16 单元至多对应三个 UTF-8 字节；只取定位所需前缀并向后补齐字符。
+            let end_column = col.saturating_add(len);
+            let prefix = if raw_utf8 {
+                end_column
+            } else {
+                end_column.saturating_mul(3)
+            };
+            let mut stop = range.start + prefix.min(range.len());
+            while stop < range.end && self.byte_at(stop) & 0xc0 == 0x80 {
+                stop += 1;
+            }
+            let text = self.slice(range.start..stop);
             let (start, end) = if raw_utf8 {
                 (Some(col), Some(col.saturating_add(len)))
             } else {

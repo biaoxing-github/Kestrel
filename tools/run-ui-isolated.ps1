@@ -7,6 +7,7 @@ param(
     [string]$Winc,
     [ValidateRange(1,10)][int]$MemoryRuns=5,
     [string[]]$MemoryCases,
+    [switch]$FastTree,
     [switch]$ScreenshotsOnly,
     [string]$QtProbe,
     [string]$RustExecutable,
@@ -113,6 +114,7 @@ $action = switch ($Suite) {
         $command="& ./tools/analyze-ui-performance.ps1 -Output $argsOut -MemoryRuns $MemoryRuns -ReadyRuns $Runs -Winc $(Quote-Argument (Resolve-Path -LiteralPath $Winc).Path)"
         if ($Cases) { $command += ' -Sections @(' + (($Cases | ForEach-Object {Quote-Argument $_}) -join ',') + ')' }
         if ($MemoryCases) { $command += ' -MemoryCases @(' + (($MemoryCases | ForEach-Object {Quote-Argument $_}) -join ',') + ')' }
+        if ($FastTree) { $command += ' -FastTree' }
         $command
     }
     'installed-startup' {

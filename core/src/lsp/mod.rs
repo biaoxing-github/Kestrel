@@ -22,7 +22,7 @@ pub enum Command {
     TextSeed(u64, i32, Vec<u8>),
     TextEdit(u64, i32, usize, usize, Vec<u8>),
     TextForget(u64),
-    TextSnapshot(u64, i32, mpsc::Sender<Option<String>>),
+    TextSnapshot(u64, i32, mpsc::Sender<Option<Arc<String>>>),
     Configure(u64, String, Value, bool),
     CloseSession(u64),
     CmakeContexts(u64, Value),
@@ -396,7 +396,7 @@ impl Manager {
             Self::notify(
                 service,
                 "textDocument/didOpen",
-                json!({"textDocument":{"uri":protocol::file_uri(&document.path)?,"languageId":document.language,"version":text.version,"text":text.value}}),
+                json!({"textDocument":{"uri":protocol::file_uri(&document.path)?,"languageId":document.language,"version":text.version,"text":text.value.as_str()}}),
             )?;
             document.version = text.version;
             document.sent = Some(text.version);
@@ -414,7 +414,7 @@ impl Manager {
             let changes = if document.incremental {
                 std::mem::take(&mut document.changes)
             } else {
-                vec![json!({"text":text.value})]
+                vec![json!({"text":text.value.as_str()})]
             };
             Self::notify(
                 service,
@@ -479,7 +479,7 @@ impl Manager {
         if save == true || save.is_object() {
             let mut params = json!({"textDocument":{"uri":protocol::file_uri(&document.path)?}});
             if save["includeText"] == true {
-                params["text"] = json!(self.texts[&doc].value);
+                params["text"] = json!(self.texts[&doc].value.as_str());
             }
             Self::notify(service, "textDocument/didSave", params)?;
         }

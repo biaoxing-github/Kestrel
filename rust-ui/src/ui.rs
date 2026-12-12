@@ -715,6 +715,7 @@ impl Workbench {
             if can_show && let Some(view) = self.active_mut().and_then(|t| t.editor.as_mut()) {
                 if let Some(layout) = layout {
                     view.arrange(layout.viewport, ui.scale_factor());
+                    startup_mark!("editor viewport shown");
                     view.cut_out_popups([toast, find], ui.scale_factor());
                     if focus && ui.window_focused() {
                         ui.clear_focus();

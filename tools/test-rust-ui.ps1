@@ -617,6 +617,26 @@ try {
         Close-App
     }
 
+    Run-Case 'long-line-viewport' {
+        param($dir)
+        # 第一个排版窗口边界落在四字节字符中；跳转、命中和编辑必须仍使用完整文档坐标。
+        $file = Join-Path $dir 'single-line.txt'
+        [IO.File]::WriteAllText($file, ('x' * 4095) + '🐦' + ('y' * (4MB)) + 'tail', $utf8)
+        Open-App $file
+        $ed = Editor
+        $target = 16384
+        [void](Sci $ed 2025 $target)
+        $x = Sci $ed 2164 0 $target
+        $y = Sci $ed 2165 0 $target
+        Assert-Case ((Sci $ed 2418 4095) -eq 4099 -and (Sci $ed 2398) -gt 0 -and
+            (Sci $ed 2023 $x ($y+2)) -eq $target -and (Sci $ed 2136 0) -eq (4MB+4103)) '超长单行字符边界、行末或横向定位错误'
+        Char $ed 'Z'
+        Assert-Case ((Sci $ed 2007 $target) -eq 90) '横向滚动后编辑位置错误'
+        [void](Sci $ed 2176)
+        Assert-Case ((Sci $ed 2007 $target) -eq 121 -and (Sci $ed 2006) -eq (4MB+4103)) '超长单行撤销未恢复正文'
+        Close-App
+    }
+
     Run-Case 'disk-search-104mib' {
         # 夹具放在系统临时目录，实际打开的工作区仍是当前项目。
         $temp = [IO.Directory]::CreateTempSubdirectory('KestrelDiskFind-')

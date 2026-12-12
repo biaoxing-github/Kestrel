@@ -1,3 +1,4 @@
+// Modified by Kestrel, 2026-12-12: 跳过无损伤帧，合并重复尺寸通知。
 //! Presentation through a `softbuffer` window buffer, released after [`RELEASE_IDLE`].
 //!
 //! The window system has its own copy after presenting (on Windows once GDI finishes, see
@@ -82,6 +83,10 @@ impl Presenter {
 
     /// Sizes below 1 become 1. A released surface picks the size up when rebuilt.
     pub(crate) fn resize(&mut self, width: u32, height: u32, _scale: f64) {
+        // Windows 在显示窗口及调整 DPI 时可能连续上报相同尺寸。
+        if self.size() == (width.max(1), height.max(1)) {
+            return;
+        }
         self.width = width.max(1);
         self.height = height.max(1);
         #[cfg(windows)]
@@ -165,13 +170,16 @@ impl Presenter {
         0
     }
 
-    /// Whether the last frame is still shown, so an unchanged one can be skipped: only by a
-    /// layered window. Otherwise a repaint request must present again.
+    /// Windows 合成器保留上次显示的内容；系统要求补画时仍需重新提交。
     pub(crate) fn retains(&self) -> bool {
         #[cfg(windows)]
-        if let Some(layered) = &self.layered {
-            return layered.retains();
+        {
+            if let Some(layered) = &self.layered {
+                return layered.retains();
+            }
+            !invalidated(&self.window)
         }
+        #[cfg(not(windows))]
         false
     }
 

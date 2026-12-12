@@ -118,6 +118,12 @@ pub(crate) struct DiskFile {
 
 pub(crate) const PLAIN_TEXT_BYTES: u64 = 10 * 1024 * 1024;
 
+/// 存储策略与服务阈值分开：中等纯文本不必同时持有控件正文、逐字节样式和后台镜像。
+fn use_snapshot(path: &Path, size: u64) -> bool {
+    size > PLAIN_TEXT_BYTES
+        || (size >= 4 * 1024 * 1024 && crate::editor::language(path) == "plaintext")
+}
+
 /// 只提前准备启动时明确指定、无需确认的磁盘文档。结果只交给第一帧。
 pub(crate) struct StartupRead {
     path: PathBuf,
@@ -129,7 +135,7 @@ impl StartupRead {
     /// 预判失败时仍走正常打开入口，由它报告路径、权限和文件类型错误。
     pub fn start(path: &Path, limit: u64) -> Option<Self> {
         let info = fs::metadata(path).ok()?;
-        if !info.is_file() || info.len() <= PLAIN_TEXT_BYTES || info.len() > limit {
+        if !info.is_file() || !use_snapshot(path, info.len()) || info.len() > limit {
             return None;
         }
         let stamp = Stamp {
@@ -140,7 +146,12 @@ impl StartupRead {
         let source = path.clone();
         let worker = std::thread::Builder::new()
             .name("startup-file".into())
-            .spawn(move || DiskFile::read(&source, stamp, false))
+            .spawn(move || {
+                startup_mark!("snapshot start");
+                let result = DiskFile::read(&source, stamp, false);
+                startup_mark!("snapshot indexed");
+                result
+            })
             .expect("创建启动文件预读线程");
         Some(Self {
             path,
@@ -160,12 +171,23 @@ impl DiskFile {
     /// 大文件转成固定 UTF-8 快照；正文由编辑控件按可见区域读取。
     pub fn read(path: &Path, stamp: Stamp, force_readonly: bool) -> Result<Self> {
         let large = stamp.len > PLAIN_TEXT_BYTES;
-        if large {
-            let (snapshot, index) =
-                kestrel_core::disk_snapshot::read_indexed(&path_text(path), DiskIndex::append)?;
+        if use_snapshot(path, stamp.len) {
+            // 转码回退时 read_indexed 会一起重置索引与镜像，不能再次读取可能已变化的源文件。
+            let (snapshot, (index, bytes)) = kestrel_core::disk_snapshot::read_indexed(
+                &path_text(path),
+                |(index, bytes): &mut (DiskIndex, Vec<u8>), chunk| {
+                    if !large && !force_readonly {
+                        if bytes.is_empty() {
+                            bytes.reserve_exact(stamp.len as usize);
+                        }
+                        bytes.extend_from_slice(chunk);
+                    }
+                    index.append(chunk)
+                },
+            )?;
             return Ok(Self {
                 stamp,
-                text: String::new(),
+                text: String::from_utf8(bytes).expect("快照已校验 UTF-8"),
                 encoding: snapshot.encoding.clone(),
                 bom: snapshot.bom,
                 readonly: snapshot.lossy || force_readonly,

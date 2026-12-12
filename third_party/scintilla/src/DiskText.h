@@ -29,6 +29,9 @@ private:
     mutable std::string range;
     Sci::Position length = 0;
     Index index;
+    // 相邻绘制、命中和行号查询共享原始行首；编辑只改变 Piece 位移，不会使原始偏移失效。
+    static constexpr size_t recentLines = 128;
+    mutable Checkpoint recent[recentLines]{};
     Checkpoint Scan(Checkpoint mark, Sci::Position position, Sci::Line line) const noexcept;
     size_t Locate(Sci::Position position) const noexcept;
     size_t Cut(Sci::Position position);

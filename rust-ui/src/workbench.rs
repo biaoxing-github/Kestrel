@@ -317,8 +317,8 @@ pub(crate) struct Workbench {
     startup_file: Option<PathBuf>,
     /// 启动文件与 CPUI 创建窗口并行，恢复副本仍优先于磁盘内容。
     startup_read: Option<document::StartupRead>,
-    /// 磁盘文档不依赖 Git 镜像，让仓库探测避开启动时的快照和首帧布局。
-    git_after_layout: bool,
+    /// 首次开窗让 Git 子进程避开布局和窗口调整；切换工作区覆盖尚未启动的旧探测。
+    git_open_at: Option<Instant>,
     next: u64,
     epoch: u64,
     search_gen: u64,
@@ -458,7 +458,7 @@ impl Workbench {
             theme_dirty: false,
             startup_file,
             startup_read: None,
-            git_after_layout: false,
+            git_open_at: None,
             next: 0,
             epoch: 0,
             search_gen: 0,
@@ -651,6 +651,7 @@ impl Workbench {
                 }
             }
         }
+        let startup = self.epoch == 0;
         self.root = path;
         self.epoch = self.id();
         self.search_gen = self.id();
@@ -700,8 +701,9 @@ impl Workbench {
         self.configure();
         self.service().tasks.open(self.epoch, &root, &tasks_file);
         self.configure_tasks();
-        self.git_after_layout = self.startup_read.is_some();
-        if !self.git_after_layout {
+        self.git_open_at =
+            (startup && self.root.is_some()).then(|| Instant::now() + Duration::from_millis(160));
+        if self.git_open_at.is_none() {
             self.service().git.open(self.epoch, &root);
         }
         for tab in project.tabs {
@@ -1016,7 +1018,9 @@ impl Workbench {
             self.tabs[index].wrap,
             true,
         );
-        let caret = if let Some(snapshot) = disk_snapshot.as_ref() {
+        let caret = if caret == 0 {
+            0
+        } else if let Some(snapshot) = disk_snapshot.as_ref() {
             let mut position = caret.min(snapshot.utf8_len()? as usize);
             while !snapshot.is_utf8_boundary(position as u64)? {
                 position -= 1;
@@ -1923,20 +1927,20 @@ impl Workbench {
     }
 
     pub fn tick(&mut self, ui: &mut cpui::Ui<'_>) {
-        if self.git_after_layout {
-            if self.startup_read.is_some() {
-                // editor_for_frame 消费预读后，下一帧即启动，不依赖键盘或鼠标事件。
-                ui.request_repaint();
-            } else {
-                self.git_after_layout = false;
-                self.service().git.open(self.epoch, &self.root_text());
-            }
-        }
         if let Some(error) = self.backup_writer.as_ref().and_then(BackupWriter::error) {
             self.message(error);
         }
         let now = Instant::now();
         let mut delay = self.save_state_at.filter(|t| *t > now).map(|t| t - now);
+        if let Some(at) = self.git_open_at {
+            if at <= now || self.side == Side::Git {
+                self.git_open_at = None;
+                startup_mark!("git probe dispatched");
+                self.service().git.open(self.epoch, &self.root_text());
+            } else {
+                delay = Some(delay.map_or(at - now, |d| d.min(at - now)));
+            }
+        }
         if let Some(at) = self.navigation_diff_at {
             if at <= now {
                 self.refresh_diff();
@@ -3508,16 +3512,22 @@ impl App for Workbench {
         }
         // 同时到达的原生编辑先更新版本，旧语言服务响应不能应用到新正文。
         let commands = self.notices();
-        // 原生历史导航无需等待下一次工作台绘制；有更早的命令或尚未加载的文档时保持原顺序。
+        // 原生导航在消息到达时直接定位；有更早的命令或尚未加载的文档时保持原顺序。
         for cmd in commands {
-            if matches!(cmd, Cmd::NavigateBack | Cmd::NavigateForward)
-                && self.native_commands.is_empty()
+            if self.native_commands.is_empty()
                 && self.pending_jump.is_none()
                 && self.overlay == Overlay::None
                 && self.prompt.is_none()
                 && self.file_dialog.is_none()
             {
-                self.navigate_history(cmd == Cmd::NavigateForward);
+                match cmd {
+                    Cmd::NavigateBack | Cmd::NavigateForward => {
+                        self.navigate_history(cmd == Cmd::NavigateForward)
+                    }
+                    Cmd::Definition => self.lsp_request("definition", None, false),
+                    Cmd::Implementation => self.lsp_request("implementation", None, false),
+                    _ => self.native_commands.push(cmd),
+                }
             } else {
                 self.native_commands.push(cmd);
             }

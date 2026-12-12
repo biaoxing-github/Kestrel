@@ -5,6 +5,7 @@ param(
     [ValidateSet('memory','trace','ready')][string[]]$Sections=@('memory','trace'),
     [ValidateRange(1,10)][int]$MemoryRuns=5,
     [ValidateRange(3,200)][int]$ReadyRuns=30,
+    [switch]$FastTree,
     [ValidateSet('project','cpp','plain8','plain32','plain128','long8')][string[]]$MemoryCases
 )
 $ErrorActionPreference='Stop'
@@ -152,7 +153,7 @@ function Take-Memory([string]$Kind,$Scenario,[int]$Round){
     $p=$run.process
     $probe=$null
     try {
-        $probe=[ProcessMemoryProbe]::new($p)
+        $probe=[ProcessMemoryProbe]::new($p,[bool]$FastTree)
         $window=Get-ComparisonWindow $p
         $visible=$clock.Elapsed.TotalMilliseconds
         $geometry=Set-ComparisonGeometry $window 2112 1320
@@ -241,7 +242,8 @@ try {
     Save @{time=(Get-Date -Format o);executor='Devil';project=$project;qt=$qt;rust=$rust;winc=$Winc;sections=$Sections
         memoryRuns=$MemoryRuns;memoryCases=$MemoryCases;readyRuns=$ReadyRuns
         ready='新进程启动至隔离窗口捕获到至少四段正文条纹；32 MiB 可编辑 UTF-8，轮换顺序，各一次预热；包含窗口捕获与轮询开销'
-        memory='2112×1320，同轮 DPI 一致（见原始数据）；启动后至少7秒、正文长度验证后至少3秒；最后1秒进程树均值；50ms轮询（实际间隔见原始数据）；OS主进程峰值；进程树峰值为采样下界'
+        sampling=if($FastTree){'Job 前 1.5 秒请求间隔 2ms，随后 50ms；不采父 PID、线程数和句柄数'}else{'Toolhelp 请求间隔 50ms'}
+        memory='2112×1320，同轮 DPI 一致（见原始数据）；启动后至少7秒、正文长度验证后至少3秒；最后1秒进程树均值；实际间隔见原始数据；OS主进程峰值；进程树峰值为采样下界'
         resident='QueryWorkingSet按Shared位区分私有驻留/可共享页；不是私有提交字节；树工作集直接相加可能重复共享页'
         content='Rust 用 SCI_GETLENGTH、Qt 探针在真实打开后核对当前文档路径、字节数与只读状态；Winc 标题仅验证项目，首轮截图人工核对文件标签和非空正文，未自动验证完整字节长度。各内置时刻定义不同，不作统一首帧对比。'} 'environment.json'
     if('memory' -in $Sections){

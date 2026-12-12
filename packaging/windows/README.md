@@ -12,10 +12,10 @@ pwsh -NoProfile -File tools/package.ps1 -Iscc 'C:\tools\Inno Setup 6\ISCC.exe'
 
 默认打包 Rust，从 `rust-ui/Cargo.toml` 读取版本。打包重建 `dist/app-rust`，收集主程序、图标及应用本地运行库，生成：
 
-- `dist/installer/Kestrel-0.1.7-windows-x64-setup.exe`（文件名跟随项目版本）；
+- `dist/installer/Kestrel-0.1.8-windows-x64-setup.exe`（文件名跟随项目版本）；
 - `dist/deployment-rust-manifest.json`（实际部署文件、大小、版本）。
 
-若需 Qt 回退包，指定 `-Ui Qt`；它使用 `CMakeLists.txt` 版本和 `dist/app`，不覆盖 Rust 0.1.7 包。
+若需 Qt 回退包，指定 `-Ui Qt`；它使用 `CMakeLists.txt` 版本和 `dist/app`，不覆盖 Rust 0.1.8 包。
 
 不打包构建目录中的 probe、PDB 或用户数据，不修改历史 `dist` 根文件。Qt 6.8.3 的插件排除依赖 `--verbose 1`；不能改成 `--verbose 0` 或 `--list` 后把输出当作实际部署结果，原因见 `third_party/VERSIONS.md`。
 

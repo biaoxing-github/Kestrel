@@ -1,9 +1,11 @@
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// 单线程正文与行首字节索引；CRLF 只算一个换行。
 pub(super) struct Text {
     pub version: i32,
-    pub value: String,
+    /// Git 读同一版本只借用正文；只有快照尚未释放时的编辑才分离副本。
+    pub value: Arc<String>,
     starts: Vec<usize>,
 }
 
@@ -25,7 +27,7 @@ impl Text {
         let starts = std::iter::once(0).chain(line_starts(&value)).collect();
         Self {
             version,
-            value,
+            value: Arc::new(value),
             starts,
         }
     }
@@ -37,7 +39,7 @@ impl Text {
     }
 
     pub fn replacement(&self, next: &Text) -> Value {
-        json!({"range":{"start":{"line":0,"character":0},"end":self.position(self.value.len())},"text":next.value})
+        json!({"range":{"start":{"line":0,"character":0},"end":self.position(self.value.len())},"text":next.value.as_str()})
     }
 
     /// 先在旧正文算 UTF-16 范围，再替换正文和受影响的行索引。
@@ -70,7 +72,7 @@ impl Text {
         let scan_from = self.starts[first - 1];
         let tail = self.starts.get(last).copied();
         let shift = |p| p - deleted + insert.len();
-        self.value.replace_range(start..end, insert);
+        Arc::make_mut(&mut self.value).replace_range(start..end, insert);
         let scan_to = tail.map_or(self.value.len(), shift);
         let starts: Vec<_> = line_starts(&self.value[scan_from..scan_to])
             .map(|p| scan_from + p)
@@ -92,20 +94,22 @@ mod tests {
     #[test]
     fn sequential_edits_use_old_utf16_positions_and_preserve_crlf() {
         let mut mirror = Text::new(1, "中😀\r\n第二行\nend".as_bytes().into());
+        let git_snapshot = mirror.value.clone();
         let changes = [
             mirror.edit(2, 7, 0, b"x", true).unwrap(),
             mirror.edit(3, 8, 2, b"", true).unwrap(),
             mirror.edit(4, 14, 0, "🙂".as_bytes(), true).unwrap(),
         ];
+        assert_eq!(git_snapshot.as_str(), "中😀\r\n第二行\nend");
         assert_eq!(
-            (changes, mirror.value, mirror.version),
+            (changes, mirror.value.as_str(), mirror.version),
             (
                 [
                     json!({"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"text":"x"}),
                     json!({"range":{"start":{"line":0,"character":4},"end":{"line":1,"character":0}},"text":""}),
                     json!({"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":6}},"text":"🙂"}),
                 ],
-                "中😀x第二🙂行\nend".into(),
+                "中😀x第二🙂行\nend",
                 4
             )
         );

@@ -166,14 +166,19 @@ DiskText::Checkpoint DiskText::Scan(Checkpoint mark, Sci::Position position, Sci
 
 Sci::Position DiskText::OriginalLineStart(Sci::Line line) const noexcept {
     if (line == index.count) return index.length;
-    if (line < 0 || line > index.count || !index.length) return 0;
+    if (line <= 0 || line > index.count || !index.length) return 0;
+    auto &cached = recent[static_cast<size_t>(line) % recentLines];
+    if (cached.line == line) return cached.position;
     auto mark = index.lines[static_cast<size_t>(line / 64)];
+    const auto previous = recent[static_cast<size_t>(line - 1) % recentLines];
+    if (previous.line == line - 1 && previous.position > mark.position) mark = previous;
     // 字节检查点可能已经进入这一行的正文，因此只接受更早的行。
     const auto candidate = std::lower_bound(index.bytes.begin(), index.bytes.end(), line,
         [](const Checkpoint &item, Sci::Line target) { return item.line < target; });
     if (candidate != index.bytes.begin() && (candidate - 1)->position > mark.position)
         mark = *(candidate - 1);
-    return Scan(mark, index.length, line).position;
+    cached = Scan(mark, index.length, line);
+    return cached.position;
 }
 
 Sci::Line DiskText::OriginalLineAt(Sci::Position position) const noexcept {

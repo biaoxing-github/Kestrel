@@ -7,6 +7,9 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
 };
 
+/// 合并连续读写；Scintilla 仍在块内每 64 KiB 建字节检查点。
+const SNAPSHOT_CHUNK: usize = 512 * 1024;
+
 /// 快照所有权留在加载调用栈；Scintilla 打开共享删除句柄后即可删除文件名。
 pub struct DiskSnapshot {
     pub file: tempfile::TempPath,
@@ -87,7 +90,7 @@ pub fn read_indexed<T: Default>(
     let mut source = File::open(path).with_context(|| format!("打开 {path} 失败"))?;
     let mut raw = tempfile::NamedTempFile::new()?;
     let file = raw.as_file_mut();
-    let mut bytes = vec![0u8; 65536];
+    let mut bytes = vec![0u8; SNAPSHOT_CHUNK];
     let mut prefix = Vec::with_capacity(8192);
     Read::by_ref(&mut source)
         .take(8192)
@@ -241,10 +244,10 @@ mod tests {
     #[test]
     fn disk_snapshots_match_text_loading_across_decoder_boundaries() {
         let directory = tempfile::tempdir().unwrap();
-        // 前 8 KiB 单独检查二进制标记，后续每块 64 KiB。
-        let mut split_utf8 = vec![b'a'; 8192 + 65_535];
+        // 前 8 KiB 单独检查二进制标记，覆盖后续块末的不完整字符与换行。
+        let mut split_utf8 = vec![b'a'; 8192 + SNAPSHOT_CHUNK - 1];
         split_utf8.extend_from_slice("😀\r\n".as_bytes());
-        let mut split_crlf = vec![b'x'; 8192 + 65_535];
+        let mut split_crlf = vec![b'x'; 8192 + SNAPSHOT_CHUNK - 1];
         split_crlf.extend_from_slice(b"\r\nlast\r");
         let mut utf16le = b"\xff\xfe".to_vec();
         utf16le.extend("中文🐦\r\n".encode_utf16().flat_map(u16::to_le_bytes));

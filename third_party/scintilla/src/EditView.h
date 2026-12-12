@@ -123,7 +123,9 @@ public:
 	void InvalidateSingles() noexcept;
 	void CalculateSingles(const EditModel &model, Surface *surface, const ViewStyle &vstyle, bool callerMultiThreaded);
 
-	std::shared_ptr<LineLayout> RetrieveLineLayout(Sci::Line lineNumber, const EditModel &model);
+	std::shared_ptr<LineLayout> RetrieveLineLayout(Sci::Line lineNumber, const EditModel &model, Sci::Position limit = Sci::invalidPosition);
+	std::shared_ptr<LineLayout> LayoutForView(Surface *surface, const EditModel &model, const ViewStyle &vs,
+		Sci::Line line, XYPOSITION right, Sci::Position position = 0);
 	void LayoutLine(const EditModel &model, Surface *surface, const ViewStyle &vstyle,
 		LineLayout *ll, int width, bool callerMultiThreaded=false);
 

@@ -335,14 +335,37 @@ void EditView::CalculateSingles(const EditModel &model, Surface *surface, const 
 	singlesState = SinglesState::valid;
 }
 
-std::shared_ptr<LineLayout> EditView::RetrieveLineLayout(Sci::Line lineNumber, const EditModel &model) {
+std::shared_ptr<LineLayout> EditView::RetrieveLineLayout(Sci::Line lineNumber, const EditModel &model, Sci::Position limit) {
 	const Sci::Position posLineStart = model.pdoc->LineStart(lineNumber);
-	const Sci::Position posLineEnd = model.pdoc->LineStart(lineNumber + 1);
+	Sci::Position posLineEnd = model.pdoc->LineStart(lineNumber + 1);
+	if (limit >= 0 && limit < posLineEnd - posLineStart) {
+		posLineEnd = model.pdoc->MovePositionOutsideChar(posLineStart + limit, 1);
+	}
 	PLATFORM_ASSERT(posLineEnd >= posLineStart);
 	const Sci::Line lineCaret = model.pdoc->SciLineFromPosition(model.sel.MainCaret());
 	return llc.Retrieve(lineNumber, lineCaret,
 		static_cast<int>(posLineEnd - posLineStart), model.pdoc->GetStyleClock(),
 		model.LinesOnScreen() + 1, model.pdoc->LinesTotal());
+}
+
+// 非折行的长行只排到视口或目标字符。按实测宽度扩展，不能从平均字宽推算制表符和组合字符的位置。
+std::shared_ptr<LineLayout> EditView::LayoutForView(Surface *surface, const EditModel &model, const ViewStyle &vs,
+	Sci::Line line, XYPOSITION right, Sci::Position position) {
+	if (!surface)
+		return {};
+	Sci::Position limit = Sci::invalidPosition;
+#if defined(KESTREL_EXTERNAL_SCROLLBARS)
+	if (model.wrapWidth == LineLayout::wrapWidthInfinite && !model.BidirectionalEnabled())
+		limit = std::max<Sci::Position>(4096, position + 16);
+#endif
+	for (;;) {
+		auto ll = RetrieveLineLayout(line, model, limit);
+		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
+		if (limit < 0 || ll->maxLineLength < limit || ll->GetPosition(ll->numCharsInLine) > right + vs.aveCharWidth ||
+			ll->maxLineLength >= model.pdoc->LineStart(line + 1) - model.pdoc->LineStart(line))
+			return ll;
+		limit = 2 * static_cast<Sci::Position>(ll->maxLineLength);
+	}
 }
 
 namespace {
@@ -450,7 +473,11 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 	PLATFORM_ASSERT(line < model.pdoc->LinesTotal());
 	PLATFORM_ASSERT(ll->chars);
 	const Sci::Position posLineStart = model.pdoc->LineStart(line);
-	const Sci::Position posLineEnd = std::min(model.pdoc->LineStart(line + 1), posLineStart + ll->maxLineLength);
+	const Sci::Position end = model.pdoc->LineStart(line + 1);
+	Sci::Position posLineEnd = std::min(end, posLineStart + ll->maxLineLength);
+	// 编辑可能把缓存容量的末端移入多字节字符。向前收齐，不能超过已分配空间。
+	if (posLineEnd < end)
+		posLineEnd = model.pdoc->MovePositionOutsideChar(posLineEnd, -1);
 	// Hard to cope when too narrow, so just assume there is space
 	constexpr int minimumWidth = 20;
 	width = std::max(width, minimumWidth);
@@ -458,7 +485,7 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 	if (ll->validity == LineLayout::ValidLevel::checkTextAndStyle) {
 		Sci::Position lineLength = posLineEnd - posLineStart;
 		if (!vstyle.viewEOL) {
-			lineLength = model.pdoc->LineEnd(line) - posLineStart;
+			lineLength = std::min(posLineEnd, model.pdoc->LineEnd(line)) - posLineStart;
 		}
 		if (lineLength == ll->numCharsInLine) {
 			// See if chars, styles, indicators, are all the same
@@ -503,7 +530,7 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 		const int lineLength = static_cast<int>(posLineEnd - posLineStart);
 		model.pdoc->GetCharRange(ll->chars.get(), posLineStart, lineLength);
 		model.pdoc->GetStyleRange(ll->styles.get(), posLineStart, lineLength);
-		const int numCharsBeforeEOL = static_cast<int>(model.pdoc->LineEnd(line) - posLineStart);
+		const int numCharsBeforeEOL = static_cast<int>(std::min(posLineEnd, model.pdoc->LineEnd(line)) - posLineStart);
 		const int numCharsInLine = (vstyle.viewEOL) ? lineLength : numCharsBeforeEOL;
 		const unsigned char styleByteLast = (lineLength > 0) ? ll->styles[lineLength - 1] : 0;
 		if (vstyle.someStylesForceCase) {
@@ -666,9 +693,7 @@ Point EditView::LocationFromPosition(Surface *surface, const EditModel &model, S
 		// Simple case at start of document line avoids expensive LayoutLine.
 		return Point(vs.textStart - model.xOffset, lineVisibleY);
 	}
-	std::shared_ptr<LineLayout> ll = RetrieveLineLayout(lineDoc, model);
-	if (surface && ll) {
-		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
+	if (auto ll = LayoutForView(surface, model, vs, lineDoc, 0, posInLine)) {
 		pt = ll->PointFromPosition(posInLine, vs.lineHeight, pe);
 		pt.x += vs.textStart - model.xOffset;
 
@@ -705,6 +730,8 @@ Range EditView::RangeDisplayLine(Surface *surface, const EditModel &model, Sci::
 	}
 	const Sci::Line lineDoc = model.pcs->DocFromDisplay(lineVisible);
 	const Sci::Position positionLineStart = model.pdoc->LineStart(lineDoc);
+	if (model.wrapWidth == LineLayout::wrapWidthInfinite && lineVisible == model.pcs->DisplayFromDoc(lineDoc))
+		return Range(positionLineStart, model.pdoc->LineStart(lineDoc + 1));
 	std::shared_ptr<LineLayout> ll = RetrieveLineLayout(lineDoc, model);
 	if (surface && ll) {
 		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
@@ -736,9 +763,7 @@ SelectionPosition EditView::SPositionFromLocation(Surface *surface, const EditMo
 		return SelectionPosition(canReturnInvalid ? Sci::invalidPosition :
 			model.pdoc->Length());
 	const Sci::Position posLineStart = model.pdoc->LineStart(lineDoc);
-	std::shared_ptr<LineLayout> ll = RetrieveLineLayout(lineDoc, model);
-	if (surface && ll) {
-		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
+	if (auto ll = LayoutForView(surface, model, vs, lineDoc, pt.x)) {
 		const Sci::Line lineStartSet = model.pcs->DisplayFromDoc(lineDoc);
 		const int subLine = static_cast<int>(visibleLine - lineStartSet);
 		if (subLine < ll->lines) {
@@ -788,10 +813,8 @@ SelectionPosition EditView::SPositionFromLocation(Surface *surface, const EditMo
 * This method is used for rectangular selections and does not work on wrapped lines.
 */
 SelectionPosition EditView::SPositionFromLineX(Surface *surface, const EditModel &model, Sci::Line lineDoc, int x, const ViewStyle &vs) {
-	std::shared_ptr<LineLayout> ll = RetrieveLineLayout(lineDoc, model);
-	if (surface && ll) {
+	if (auto ll = LayoutForView(surface, model, vs, lineDoc, static_cast<XYPOSITION>(x))) {
 		const Sci::Position posLineStart = model.pdoc->LineStart(lineDoc);
-		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
 		const Range rangeSubLine = ll->SubLineRange(0, LineLayout::Scope::visibleOnly);
 		const XYPOSITION subLineStart = ll->GetPosition(rangeSubLine.start);
 		const Sci::Position positionInLine = ll->FindPositionFromX(x + subLineStart, rangeSubLine, false);
@@ -811,7 +834,7 @@ Sci::Line EditView::DisplayFromPosition(Surface *surface, const EditModel &model
 	Sci::Line lineDisplay = model.pcs->DisplayFromDoc(lineDoc);
 	const Sci::Position posLineStart = model.pdoc->LineStart(lineDoc);
 	const Sci::Position posInLine = pos - posLineStart;
-	if (posInLine == 0) {
+	if (posInLine == 0 || model.wrapWidth == LineLayout::wrapWidthInfinite) {
 		// Avoid expensive LayoutLine since first position on line is always on first display line.
 		return lineDisplay;
 	}
@@ -2353,7 +2376,8 @@ void EditView::DrawIndentGuidesOverEmpty(Surface *surface, const EditModel &mode
 		&& (subLine == 0)) {
 		const Sci::Position posLineStart = model.pdoc->LineStart(line);
 		int indentSpace = model.pdoc->GetLineIndentation(line);
-		int xStartText = static_cast<int>(ll->GetPosition(model.pdoc->GetLineIndentPosition(line) - posLineStart));
+		const Sci::Position indent = model.pdoc->GetLineIndentPosition(line) - posLineStart;
+		int xStartText = static_cast<int>(ll->GetPosition(std::min<Sci::Position>(indent, ll->numCharsInLine)));
 
 		// Find the most recent line with some text
 
@@ -2579,8 +2603,7 @@ void EditView::PaintText(Surface *surfaceWindow, const EditModel &model, const V
 				ElapsedPeriod ep;
 #endif
 				if (lineDoc != lineDocPrevious) {
-					ll = RetrieveLineLayout(lineDoc, model);
-					LayoutLine(model, surface, vsDraw, ll.get(), model.wrapWidth);
+					ll = LayoutForView(surface, model, vsDraw, lineDoc, rcClient.right + model.xOffset);
 					lineDocPrevious = lineDoc;
 					if (ll && model.BidirectionalEnabled()) {
 						// Fill the line bidi data

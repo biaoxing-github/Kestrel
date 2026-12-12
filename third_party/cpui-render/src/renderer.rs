@@ -1,3 +1,4 @@
+// Modified by Kestrel, 2026-12-12: 仅空损伤帧查询窗口是否需要补画。
 //! The renderer and frame drawing.
 
 use std::cell::RefCell;
@@ -1078,12 +1079,14 @@ impl Renderer {
     /// buffer is free; retry at the next refresh, declaring damage, cover and base again.
     pub fn draw(&mut self, mut user: impl FnMut(&mut Frame<'_>)) -> bool {
         // Nothing changed and the image is retained: skip.
-        let retained = match &self.target {
-            Target::Window(_, presenter) => presenter.retains(),
-            Target::Image(_) => true,
-        };
         let unchanged = self.damage.as_ref().is_some_and(|r| r.area() == 0);
-        if retained && unchanged && !self.stale {
+        if unchanged
+            && !self.stale
+            && match &self.target {
+                Target::Window(_, presenter) => presenter.retains(),
+                Target::Image(_) => true,
+            }
+        {
             (self.damage, self.cover, self.moved) = (None, None, None);
             self.base.clear();
             return true;

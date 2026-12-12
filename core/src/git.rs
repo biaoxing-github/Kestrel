@@ -143,7 +143,31 @@ struct GitProgram {
     path: OsString,
 }
 impl GitProgram {
-    fn resolve() -> Result<Self> {
+    /// 标准 Git for Windows 的 bin/cmd 只是启动器。只识别首个命中的安装，不能越过用户的自定义 Git。
+    fn native_dir() -> Option<PathBuf> {
+        if std::env::var_os("GIT_EXEC_PATH").is_some() {
+            return None;
+        }
+        let path = std::env::var_os("PATH")?;
+        let application = std::env::current_exe().ok()?;
+        let dir = std::iter::once(application.parent()?.to_owned())
+            .chain(std::env::split_paths(&path).filter(|p| !p.as_os_str().is_empty()))
+            .find(|p| p.join("git.exe").is_file())?;
+        let name = dir.file_name()?;
+        if !dir.is_absolute()
+            || !(name.eq_ignore_ascii_case("bin") || name.eq_ignore_ascii_case("cmd"))
+        {
+            return None;
+        }
+        let native = dir.parent()?.join("mingw64/libexec/git-core");
+        native.join("git.exe").is_file().then_some(native)
+    }
+
+    /// 非标准安装或显式覆盖路径时，由原入口自己报告命令目录。
+    fn exec_dir() -> Result<PathBuf> {
+        if let Some(dir) = Self::native_dir() {
+            return Ok(dir);
+        }
         let output = git_command("git", true)
             .arg("--exec-path")
             .output()
@@ -153,7 +177,11 @@ impl GitProgram {
             "{}",
             failure_message(&output.stderr, &output.stdout)
         );
-        let exec_dir = PathBuf::from(text(output.stdout)?.trim());
+        Ok(PathBuf::from(text(output.stdout)?.trim()))
+    }
+
+    fn resolve() -> Result<Self> {
+        let exec_dir = Self::exec_dir()?;
         let executable = exec_dir.join("git.exe");
         anyhow::ensure!(
             executable.is_file(),

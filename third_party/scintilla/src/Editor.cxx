@@ -1564,7 +1564,8 @@ bool Editor::WrapBlock(Surface *surface, Sci::Line lineToWrap, Sci::Line lineToW
 	std::vector<int> linesAfterWrap(linesBeingWrapped);
 
 	size_t threads = std::min<size_t>(linesBeingWrapped, view.maxLayoutThreads);
-	if (!surface->SupportsFeature(Supports::ThreadSafeMeasureWidths)) {
+	// 磁盘文档的映射窗口和原始行缓存由当前编辑器线程独占。
+	if (pdoc->IsDisk() || !surface->SupportsFeature(Supports::ThreadSafeMeasureWidths)) {
 		threads = 1;
 	}
 
@@ -5994,6 +5995,8 @@ std::unique_ptr<Surface> Editor::CreateDrawingSurface(SurfaceID sid, std::option
 }
 
 Sci::Line Editor::WrapCount(Sci::Line line) {
+	if (wrapWidth == LineLayout::wrapWidthInfinite)
+		return 1;
 	AutoSurface surface(this);
 	std::shared_ptr<LineLayout> ll = view.RetrieveLineLayout(line, *this);
 
